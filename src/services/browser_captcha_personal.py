@@ -39,11 +39,13 @@ from .recaptcha_runtime import (
     build_recaptcha_execute_script,
 )
 from .browser_cookie_utils import (
+    FLOW_SESSION_COOKIE_NAMES,
     build_browser_cookie_targets,
     build_cookie_signature,
     is_partitioned_cookie,
     merge_browser_cookie_payloads,
     normalize_cookie_storage_text,
+    sanitize_google_browser_cookies,
 )
 
 # flow2api 缺少的配置常量和函数，内联定义
@@ -6931,12 +6933,21 @@ class BrowserCaptchaService:
     def _expand_google_family_cookie_targets(
         cls, browser_cookies: list[Dict[str, Any]]
     ) -> list[Dict[str, Any]]:
-        """将 Google 系 Cookie 以 `SameSite=None` 镜像到 google/recaptcha 目标。
+        """清理并按需扩展 personal 浏览器注入的 Google/reCAPTCHA Cookie。
 
-        以下 Cookie 保留原样注入：带显式 domain 的、非 Google 系的，以及仅作用于
-        镜像目标之外主机的 hostOnly Cookie（如 flow.google.com 的 OSID），
-        否则这些 Cookie 会在注入时丢失，导致 Flow 页面登录态失效。
+        核心约束：
+        - 带显式 `.google.com` / `google.com` 域的 Cookie 天然覆盖 `www.google.com`，
+          严禁再镜像一份 `url="https://www.google.com/"` 的 hostOnly 副本（否则 Chrome
+          会向 `www.google.com` 发送双份同名 Cookie 导致 reCAPTCHA `/anchor` 401 及
+          `SIDCC` 轮换后会话被 Google 吊销）；仅向跨域名回退目标 `www.recaptcha.net`
+          提供 `SameSite=None; Secure` 镜像。
+        - 子域 Cookie（如 `flow.google.com` / `.flow.google.com` 的 `OSID`、`__Secure-OSID`
+          或 `accounts.google.com` 的 `__Host-GAPS`）严格保留原作用域，严禁泄漏到
+          `www.google.com` 或 `www.recaptcha.net`。
+        - 仅无 domain 元数据的纯 Cookie 头（经 `fallback_urls` 展开为各目标 hostOnly）
+          才保留 `www.google.com` / `www.recaptcha.net` 注入并设为 `SameSite=None; Secure`。
         """
+        cleaned_cookies = sanitize_google_browser_cookies(browser_cookies)
         expanded: list[Dict[str, Any]] = []
         seen: set[str] = set()
 
@@ -6949,33 +6960,49 @@ class BrowserCaptchaService:
             seen.add(stable_key)
             expanded.append(cookie)
 
-        for cookie in browser_cookies:
+        for cookie in cleaned_cookies:
+            name = str(cookie.get("name") or "").strip()
             scope_host = cls._extract_cookie_scope_host(cookie)
-            explicit_domain = str(cookie.get("domain") or "").strip()
-            google_family_scope = cls._is_google_family_cookie_host(scope_host)
+            explicit_domain = str(cookie.get("domain") or "").strip().lower()
+            is_root_google_domain = (
+                bool(explicit_domain)
+                and explicit_domain.lstrip(".") == "google.com"
+                and cookie.get("hostOnly") is not True
+            )
 
-            if (
-                explicit_domain
-                or not google_family_scope
-                or scope_host not in PERSONAL_GOOGLE_FAMILY_COOKIE_MIRROR_HOSTS
-            ):
-                append_cookie(cookie)
-
-            if not google_family_scope:
+            if not explicit_domain:
+                if scope_host in PERSONAL_GOOGLE_FAMILY_COOKIE_MIRROR_HOSTS:
+                    adjusted = dict(cookie)
+                    adjusted["path"] = (
+                        str(adjusted.get("path") or "/").strip() or "/"
+                    )
+                    adjusted["sameSite"] = "None"
+                    adjusted["secure"] = True
+                    append_cookie(adjusted)
+                else:
+                    append_cookie(cookie)
                 continue
 
-            mirrored_cookie = dict(cookie)
-            mirrored_cookie.pop("domain", None)
-            mirrored_cookie["path"] = (
-                str(mirrored_cookie.get("path") or "/").strip() or "/"
-            )
-            mirrored_cookie["sameSite"] = "None"
-            mirrored_cookie["secure"] = True
-            for target_url in PERSONAL_GOOGLE_FAMILY_COOKIE_MIRROR_URLS:
+            append_cookie(cookie)
+
+            if (
+                is_root_google_domain
+                and name
+                and not name.startswith("__Host-")
+                and name not in FLOW_SESSION_COOKIE_NAMES
+            ):
+                mirrored_cookie = dict(cookie)
+                mirrored_cookie.pop("domain", None)
+                mirrored_cookie.pop("hostOnly", None)
+                mirrored_cookie["path"] = (
+                    str(mirrored_cookie.get("path") or "/").strip() or "/"
+                )
+                mirrored_cookie["sameSite"] = "None"
+                mirrored_cookie["secure"] = True
                 append_cookie(
                     {
-                    **mirrored_cookie,
-                    "url": target_url,
+                        **mirrored_cookie,
+                        "url": "https://www.recaptcha.net/",
                     }
                 )
 
@@ -7627,14 +7654,25 @@ class BrowserCaptchaService:
                 label=f"context_cookie_persist_get:{label}",
                 browser_context_id=browser_context_id,
             )
-            serialized_cookies = [
-                normalized_cookie
-                for normalized_cookie in (
-                    self._serialize_browser_cookie_for_storage(cookie)
-                    for cookie in (current_cookies or [])
+            serialized_cookies = []
+            for cookie in current_cookies or []:
+                normalized_cookie = self._serialize_browser_cookie_for_storage(cookie)
+                if not normalized_cookie:
+                    continue
+                host = (
+                    str(
+                        normalized_cookie.get("domain")
+                        or urlparse(normalized_cookie.get("url", "")).hostname
+                        or ""
+                    )
+                    .lstrip(".")
+                    .lower()
                 )
-                if normalized_cookie
-            ]
+                if host == "google.com" or host.endswith(".google.com"):
+                    serialized_cookies.append(normalized_cookie)
+            serialized_cookies = sanitize_google_browser_cookies(
+                serialized_cookies, drop_recaptcha_mirrors=True
+            )
             if not serialized_cookies:
                 return False
 
@@ -7719,6 +7757,30 @@ class BrowserCaptchaService:
             resident_info.browser_context_id = browser_context_id
 
             async def apply_cookie_update():
+                # 重绑前清空旧 context cookies，防止持久化 Chrome Profile 残留历史
+                # hostOnly www.google.com 镜像副本继续引发重复 Cookie 头与会话吊销。
+                try:
+                    from nodriver import cdp
+
+                    if browser_context_id is None:
+                        clear_cmd = cdp.network.clear_browser_cookies()
+                        clear_target = resident_info.tab
+                    else:
+                        clear_cmd = cdp.storage.clear_cookies(
+                            browser_context_id=browser_context_id
+                        )
+                        clear_target = self.browser
+                    if clear_target is not None and hasattr(clear_target, "send"):
+                        await self._run_with_timeout(
+                            clear_target.send(clear_cmd),
+                            timeout_seconds=5.0,
+                            label=f"storage.clear_cookies_before_bind:{label}:{token_key}",
+                        )
+                except Exception as clear_err:
+                    debug_logger.log_warning(
+                        f"[BrowserCaptcha] 注入前清理旧 context cookies 失败，继续覆写 "
+                        f"(slot={resident_info.slot_id}, token_id={token_key}): {clear_err}"
+                    )
                 return await self._set_browser_cookie_targets(
                     browser_cookies,
                     label=f"storage.set_cookies:{label}:{token_key}",
@@ -14146,9 +14208,16 @@ class BrowserCaptchaService:
                     item = self._serialize_browser_cookie_for_storage(cookie)
                     if not item:
                         continue
-                    host = str(item.get("domain") or urlparse(item.get("url", "")).hostname or "").lstrip(".")
+                    host = (
+                        str(item.get("domain") or urlparse(item.get("url", "")).hostname or "")
+                        .lstrip(".")
+                        .lower()
+                    )
                     if host == "google.com" or host.endswith(".google.com"):
                         serialized.append(item)
+                serialized = sanitize_google_browser_cookies(
+                    serialized, drop_recaptcha_mirrors=True
+                )
                 # The manager validates this candidate before committing it; no blind DB writes.
                 return {
                     "google_cookies": json.dumps(serialized, ensure_ascii=False, separators=(",", ":")),

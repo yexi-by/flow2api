@@ -201,6 +201,80 @@ def parse_browser_cookie_payload(
     return cookies
 
 
+def _extract_cookie_host_and_kind(cookie: Dict[str, Any]) -> tuple[str, bool, bool]:
+    """Return (normalized_host, is_domain_wide, is_host_only_www_google)."""
+    explicit_domain = str(cookie.get("domain") or "").strip().lower()
+    url_host = str(urlparse(str(cookie.get("url") or "").strip()).hostname or "").strip().lower()
+    if explicit_domain:
+        host_only_flag = cookie.get("hostOnly")
+        is_domain_wide = (
+            host_only_flag is False
+            or (host_only_flag is None and explicit_domain.startswith("."))
+        )
+        host = explicit_domain.lstrip(".")
+        is_host_only_www_google = (not is_domain_wide) and host == "www.google.com"
+        return host, is_domain_wide, is_host_only_www_google
+    return url_host, False, url_host == "www.google.com"
+
+
+def sanitize_google_browser_cookies(
+    cookies: List[Dict[str, Any]],
+    *,
+    drop_recaptcha_mirrors: bool = False,
+) -> List[Dict[str, Any]]:
+    """Remove redundant hostOnly `www.google.com` duplicates and leaked Flow cookies.
+
+    - A `.google.com` domain-wide cookie natively covers `www.google.com`. Keeping
+      a second hostOnly `www.google.com` copy causes Chrome to send duplicate cookie
+      headers (triggering reCAPTCHA `/anchor` HTTP 401 and session revocation when
+      Google rotates `SIDCC` / `__Secure-*PSIDCC`).
+    - Flow-specific session cookies (`OSID`, `__Secure-OSID`) present on
+      `flow.google.com` must never leak onto `www.google.com` or `www.recaptcha.net`.
+    - When `drop_recaptcha_mirrors=True` (used for DB storage/merge/export),
+      ephemeral `recaptcha.net` fallback copies are also excluded.
+    """
+    root_google_keys: set[tuple[str, str]] = set()
+    flow_session_names_on_flow: set[str] = set()
+
+    for cookie in cookies:
+        if not isinstance(cookie, dict):
+            continue
+        name = str(cookie.get("name") or "").strip()
+        if not name:
+            continue
+        path = str(cookie.get("path") or "/").strip() or "/"
+        host, is_domain_wide, _ = _extract_cookie_host_and_kind(cookie)
+        if is_domain_wide and host == "google.com":
+            root_google_keys.add((name, path))
+        if name in FLOW_SESSION_COOKIE_NAMES and host == "flow.google.com":
+            flow_session_names_on_flow.add(name)
+
+    cleaned: List[Dict[str, Any]] = []
+    for cookie in cookies:
+        if not isinstance(cookie, dict):
+            continue
+        name = str(cookie.get("name") or "").strip()
+        if not name:
+            continue
+        path = str(cookie.get("path") or "/").strip() or "/"
+        host, _is_domain_wide, is_host_only_www_google = _extract_cookie_host_and_kind(
+            cookie
+        )
+        is_recaptcha_host = host == "recaptcha.net" or host.endswith(".recaptcha.net")
+
+        if drop_recaptcha_mirrors and is_recaptcha_host:
+            continue
+        if is_host_only_www_google and (name, path) in root_google_keys:
+            continue
+        if (
+            (is_host_only_www_google or is_recaptcha_host)
+            and name in flow_session_names_on_flow
+        ):
+            continue
+        cleaned.append(cookie)
+    return cleaned
+
+
 def build_browser_cookie_targets(
     raw_cookie: Any,
     default_url: str = DEFAULT_COOKIE_URL,
@@ -263,7 +337,7 @@ def build_browser_cookie_targets(
                 base_cookie["path"] = str(base_cookie.get("path") or "/").strip() or "/"
                 for target_url in target_urls:
                     append_cookie({**base_cookie, "url": target_url})
-            return expanded
+            return sanitize_google_browser_cookies(expanded)
 
     for cookie in parse_browser_cookie_payload(normalized, default_url=default_url):
         base_cookie = dict(cookie)
@@ -271,7 +345,7 @@ def build_browser_cookie_targets(
         base_cookie["path"] = str(base_cookie.get("path") or "/").strip() or "/"
         for target_url in target_urls:
             append_cookie({**base_cookie, "url": target_url})
-    return expanded
+    return sanitize_google_browser_cookies(expanded)
 
 
 def _build_cookie_merge_key(cookie: Dict[str, Any], default_url: str) -> Optional[str]:
@@ -324,9 +398,12 @@ def merge_browser_cookie_payloads(
 
     append_cookie_items(base_cookie)
     append_cookie_items(new_cookie_items)
-    if not merged:
+    cleaned = sanitize_google_browser_cookies(
+        list(merged.values()), drop_recaptcha_mirrors=True
+    )
+    if not cleaned:
         return ""
-    return json.dumps(list(merged.values()), ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(cleaned, ensure_ascii=False, separators=(",", ":"))
 
 
 def serialize_cookie_header(

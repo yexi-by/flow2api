@@ -1,3 +1,4 @@
+import asyncio
 import itertools
 import json
 import os
@@ -1047,11 +1048,280 @@ class PersonalCookieTargetTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(builder=builder.__name__):
                 cookies = builder(self._flow_cookie_export())
-                self.assertIn(
-                    "https://flow.google.com/",
+                self.assertEqual(
                     self._targets(cookies, "__Secure-OSID"),
+                    ["https://flow.google.com/"],
                 )
-                self.assertIn(".google.com", self._targets(cookies, "SID"))
+                self.assertEqual(
+                    self._targets(cookies, "SID"),
+                    [".google.com", "https://www.recaptcha.net/"],
+                )
+
+    def test_structured_google_cookies_never_mirror_to_www_google_or_leak_subdomains(self):
+        raw = json.dumps(
+            [
+                {
+                    "name": "SID",
+                    "value": "sid-val",
+                    "domain": ".google.com",
+                    "hostOnly": False,
+                    "path": "/",
+                    "secure": True,
+                },
+                {
+                    "name": "__Secure-1PSIDCC",
+                    "value": "psidcc-new",
+                    "domain": ".google.com",
+                    "hostOnly": False,
+                    "path": "/",
+                    "secure": True,
+                },
+                {
+                    "name": "OSID",
+                    "value": "osid-val",
+                    "domain": "flow.google.com",
+                    "hostOnly": True,
+                    "path": "/",
+                    "secure": True,
+                },
+                {
+                    "name": "__Secure-OSID",
+                    "value": "secure-osid-val",
+                    "domain": "flow.google.com",
+                    "hostOnly": True,
+                    "path": "/",
+                    "secure": True,
+                },
+                {
+                    "name": "FLOW_SUB",
+                    "value": "sub-val",
+                    "domain": ".flow.google.com",
+                    "hostOnly": False,
+                    "path": "/",
+                    "secure": True,
+                },
+                {
+                    "name": "__Host-GAPS",
+                    "value": "gaps-val",
+                    "domain": "accounts.google.com",
+                    "hostOnly": True,
+                    "path": "/",
+                    "secure": True,
+                },
+            ]
+        )
+        cookies = BrowserCaptchaService._build_personal_cookie_targets(raw)
+        # 绝不产生任何 www.google.com hostOnly 重复副本
+        self.assertFalse(
+            any(cookie.get("url") == "https://www.google.com/" for cookie in cookies)
+        )
+        self.assertEqual(
+            self._targets(cookies, "SID"),
+            [".google.com", "https://www.recaptcha.net/"],
+        )
+        self.assertEqual(
+            self._targets(cookies, "__Secure-1PSIDCC"),
+            [".google.com", "https://www.recaptcha.net/"],
+        )
+        self.assertEqual(self._targets(cookies, "OSID"), ["https://flow.google.com/"])
+        self.assertEqual(
+            self._targets(cookies, "__Secure-OSID"), ["https://flow.google.com/"]
+        )
+        self.assertEqual(self._targets(cookies, "FLOW_SUB"), [".flow.google.com"])
+        self.assertEqual(
+            self._targets(cookies, "__Host-GAPS"), ["https://accounts.google.com/"]
+        )
+
+    def test_polluted_storage_duplicates_are_cleaned_on_target_build_and_merge(self):
+        from src.services.browser_cookie_utils import (
+            build_browser_cookie_targets,
+            merge_browser_cookie_payloads,
+        )
+
+        polluted = json.dumps(
+            [
+                {
+                    "name": "SIDCC",
+                    "value": "sidcc-new",
+                    "domain": ".google.com",
+                    "hostOnly": False,
+                    "path": "/",
+                    "secure": True,
+                },
+                {
+                    "name": "SIDCC",
+                    "value": "sidcc-stale",
+                    "url": "https://www.google.com/",
+                    "path": "/",
+                    "secure": True,
+                },
+                {
+                    "name": "SIDCC",
+                    "value": "sidcc-stale",
+                    "url": "https://www.recaptcha.net/",
+                    "path": "/",
+                    "secure": True,
+                },
+                {
+                    "name": "OSID",
+                    "value": "osid-flow",
+                    "url": "https://flow.google.com/",
+                    "path": "/",
+                    "secure": True,
+                },
+                {
+                    "name": "OSID",
+                    "value": "osid-leaked",
+                    "url": "https://www.google.com/",
+                    "path": "/",
+                    "secure": True,
+                },
+            ]
+        )
+
+        targets = build_browser_cookie_targets(polluted)
+        self.assertEqual(
+            [(c["name"], c.get("domain") or c.get("url"), c["value"]) for c in targets],
+            [
+                ("SIDCC", ".google.com", "sidcc-new"),
+                ("SIDCC", "https://www.recaptcha.net/", "sidcc-stale"),
+                ("OSID", "https://flow.google.com/", "osid-flow"),
+            ],
+        )
+
+        merged = json.loads(merge_browser_cookie_payloads(polluted, []))
+        self.assertEqual(
+            [(c["name"], c.get("domain") or c.get("url"), c["value"]) for c in merged],
+            [
+                ("SIDCC", ".google.com", "sidcc-new"),
+                ("OSID", "https://flow.google.com/", "osid-flow"),
+            ],
+        )
+
+    async def test_persist_and_refresh_export_strip_www_google_duplicates_and_recaptcha_mirrors(
+        self,
+    ):
+        chrome_cookies = [
+            {
+                "name": "SIDCC",
+                "value": "sidcc-rotated",
+                "domain": ".google.com",
+                "path": "/",
+                "secure": True,
+            },
+            {
+                "name": "SIDCC",
+                "value": "sidcc-stale-hostonly",
+                "domain": "www.google.com",
+                "path": "/",
+                "secure": True,
+            },
+            {
+                "name": "SIDCC",
+                "value": "sidcc-recaptcha-mirror",
+                "domain": "www.recaptcha.net",
+                "path": "/",
+                "secure": True,
+            },
+            {
+                "name": "OSID",
+                "value": "osid-flow",
+                "domain": "flow.google.com",
+                "path": "/",
+                "secure": True,
+            },
+            {
+                "name": "OSID",
+                "value": "osid-leaked-www",
+                "domain": "www.google.com",
+                "path": "/",
+                "secure": True,
+            },
+        ]
+
+        # 1) _persist_context_cookies_to_token 清理旧库污染且不写入 recaptcha/www.google.com 副本
+        service = BrowserCaptchaService(types.SimpleNamespace(update_token=AsyncMock()))
+        resident_info = ResidentTabInfo(
+            tab=object(),
+            slot_id="slot-clean",
+            token_id=7,
+            browser_context_id="ctx-1",
+        )
+        service._get_browser_cookies = AsyncMock(return_value=chrome_cookies)
+        service._load_token_cookie = AsyncMock(
+            return_value=json.dumps(
+                [
+                    {
+                        "name": "SIDCC",
+                        "value": "sidcc-old",
+                        "url": "https://www.google.com/",
+                        "path": "/",
+                        "secure": True,
+                    },
+                    {
+                        "name": "SIDCC",
+                        "value": "sidcc-old",
+                        "url": "https://www.recaptcha.net/",
+                        "path": "/",
+                        "secure": True,
+                    },
+                ]
+            )
+        )
+        self.assertTrue(
+            await service._persist_context_cookies_to_token(
+                resident_info, 7, label="clean_test"
+            )
+        )
+        persisted = json.loads(
+            service.db.update_token.await_args.kwargs["google_cookies"]
+        )
+        self.assertEqual(
+            [(c["name"], c.get("domain") or c.get("url"), c["value"]) for c in persisted],
+            [
+                ("SIDCC", ".google.com", "sidcc-rotated"),
+                ("OSID", "https://flow.google.com/", "osid-flow"),
+            ],
+        )
+
+        # 2) refresh_google_cookies 导出同样剔除 www.google.com 重复项与 recaptcha 镜像
+        refresh_service = BrowserCaptchaService.__new__(BrowserCaptchaService)
+        refresh_resident = types.SimpleNamespace(
+            tab=MagicMock(),
+            solve_lock=asyncio.Lock(),
+            token_id=7,
+            browser_context_id="ctx-1",
+            recaptcha_ready=True,
+        )
+        refresh_service._mark_runtime_active = MagicMock()
+        refresh_service.initialize = AsyncMock()
+        refresh_service._ensure_resident_tab = AsyncMock(
+            return_value=("slot", refresh_resident)
+        )
+        refresh_service._consume_resident_slot_reservation = AsyncMock()
+        refresh_service._release_resident_slot_reservation = AsyncMock()
+        refresh_service._apply_token_cookie_binding = AsyncMock(return_value=True)
+        refresh_service._tab_get = AsyncMock()
+        refresh_service._tab_evaluate = AsyncMock(
+            return_value={
+                "host": "flow.google.com",
+                "ready": "complete",
+                "email": "user@example.com",
+            }
+        )
+        refresh_service._get_browser_cookies = AsyncMock(return_value=chrome_cookies)
+        exported = await refresh_service.refresh_google_cookies(None, token_id=7)
+        exported_cookies = json.loads(exported["google_cookies"])
+        self.assertEqual(
+            [
+                (c["name"], c.get("domain") or c.get("url"), c["value"])
+                for c in exported_cookies
+            ],
+            [
+                ("SIDCC", ".google.com", "sidcc-rotated"),
+                ("OSID", "flow.google.com", "osid-flow"),
+            ],
+        )
 
     def test_raw_cookie_header_reaches_flow_google_and_recaptcha(self):
         cookies = BrowserCaptchaService._build_personal_cookie_targets("SID=sid")
