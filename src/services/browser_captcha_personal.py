@@ -1456,7 +1456,7 @@ def _iter_recaptcha_release_companion_urls(remote_url: str) -> list[str]:
                 )
             )
         )
-    for host in ("www.recaptcha.net", "www.google.com"):
+    for host in ("www.google.com", "www.recaptcha.net"):
         companions.append(
             urlunparse(
                 parsed._replace(
@@ -9366,10 +9366,12 @@ class BrowserCaptchaService:
     ) -> list[str]:
         """Build the candidate bootstrap URLs for the requested reCAPTCHA script."""
         normalized_path = script_path.lstrip("/")
-        # 默认优先 recaptcha.net；google.com 仅作为回退。
+        # 默认优先 google.com（与 flow.google.com 共享出口链路与 .google.com Cookie，
+        # 避免分流环境下 recaptcha.net 直连导致出口 IP 不一致及 30s 降级风控）；
+        # recaptcha.net 仅作为回退。
         # flow.google.com 启用了 require-trusted-types-for 'script'，必须携带
         # trustedtypes=true 让 enterprise.js / api.js 以 Trusted Types 模式加载子脚本。
-        hosts = ["https://www.recaptcha.net", "https://www.google.com"]
+        hosts = ["https://www.google.com", "https://www.recaptcha.net"]
         suffix = (
             f"?render={website_key}&trustedtypes=true"
             if website_key

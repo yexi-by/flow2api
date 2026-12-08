@@ -128,15 +128,15 @@ class RecaptchaReadinessTests(unittest.IsolatedAsyncioTestCase):
                 "recaptcha/enterprise.js", website_key="site-key"
             ),
             [
-                "https://www.recaptcha.net/recaptcha/enterprise.js?render=site-key&trustedtypes=true",
                 "https://www.google.com/recaptcha/enterprise.js?render=site-key&trustedtypes=true",
+                "https://www.recaptcha.net/recaptcha/enterprise.js?render=site-key&trustedtypes=true",
             ],
         )
         self.assertEqual(
             service._get_recaptcha_bootstrap_candidate_urls("recaptcha/api.js"),
             [
-                "https://www.recaptcha.net/recaptcha/api.js?trustedtypes=true",
                 "https://www.google.com/recaptcha/api.js?trustedtypes=true",
+                "https://www.recaptcha.net/recaptcha/api.js?trustedtypes=true",
             ],
         )
 
@@ -251,7 +251,7 @@ process.stdout.write(JSON.stringify(runScenario(mode)));
         self.assertEqual(res_ok["appended"][0]["nonce"], "flow-csp-nonce-123")
         self.assertIn("trustedtypes=true", res_ok["appended"][0]["src"])
 
-        # 场景 2：主域名 recaptcha.net 失败后平滑回退 google.com，复用同一策略且保留 nonce
+        # 场景 2：主域名 google.com 失败后平滑回退 recaptcha.net，复用同一策略且保留 nonce
         res_fb = json.loads(
             subprocess.check_output(
                 [node_bin, "-e", harness, captured_js[0], "fallback"], text=True
@@ -261,7 +261,7 @@ process.stdout.write(JSON.stringify(runScenario(mode)));
         self.assertEqual(res_fb["policies"], ["flow2api-recaptcha"])
         self.assertEqual(
             [urlparse(item["src"]).hostname for item in res_fb["appended"]],
-            ["www.recaptcha.net", "www.google.com"],
+            ["www.google.com", "www.recaptcha.net"],
         )
         self.assertTrue(
             all(item["nonce"] == "flow-csp-nonce-123" for item in res_fb["appended"])
@@ -442,7 +442,7 @@ class RecaptchaCspBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             requests,
             [
-                "https://www.recaptcha.net/recaptcha/enterprise.js?render=site-key&trustedtypes=true",
+                "https://www.google.com/recaptcha/enterprise.js?render=site-key&trustedtypes=true",
                 "https://www.gstatic.com/recaptcha/runtime.js",
             ],
         )
@@ -454,9 +454,9 @@ class RecaptchaCspBrowserTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(errors)
 
-    async def test_personal_bootstrap_falls_back_to_google_host_under_strict_csp(self):
+    async def test_personal_bootstrap_falls_back_to_recaptcha_net_under_strict_csp(self):
         page, requests = await self.make_page(
-            failed_hosts=("www.recaptcha.net",), nested_script=True
+            failed_hosts=("www.google.com",), nested_script=True
         )
         errors = []
         page.on("pageerror", lambda error: errors.append(error))
@@ -471,7 +471,7 @@ class RecaptchaCspBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.solver._poll_enterprise_ready(page, 2000))
         self.assertEqual(
             [urlparse(url).hostname for url in requests],
-            ["www.recaptcha.net", "www.google.com", "www.gstatic.com"],
+            ["www.google.com", "www.recaptcha.net", "www.gstatic.com"],
         )
         self.assertFalse(errors)
 
