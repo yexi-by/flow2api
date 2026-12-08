@@ -37,7 +37,9 @@ def _safe_updated_flow_cookies(owner, original) -> str:
 
 class CurrentFlowClientMixin:
     FRONTEND_ACCESS_TOKEN = "flow-frontend-cookie"
-    CURRENT_IMAGE_MODELS = frozenset({"BELUGA", "HARBOR_SEAL", "GEM_PIX_2"})
+    CURRENT_IMAGE_MODELS = frozenset(
+        {"BELUGA", "HARBOR_SEAL", "GEM_PIX_2", "BELUGA_THINKING_MED"}
+    )
 
     def _get_runtime_config(self):
         raise NotImplementedError
@@ -378,6 +380,8 @@ class CurrentFlowClientMixin:
         token_image_concurrency: Optional[int] = None,
         progress_callback: Optional[Callable[[str, int], Awaitable[None]]] = None,
         google_cookies: Optional[str] = None,
+        image_resolution: Optional[str] = None,
+        thinking_level: Optional[str] = None,
     ) -> tuple[dict, str, Dict[str, Any]]:
         # Older internal callers may still use the retired Nano Banana 2 key.
         # Update it before submission; never retry an unavailable current model
@@ -431,6 +435,8 @@ class CurrentFlowClientMixin:
                         recaptcha_token=token,
                         session_id=session_id,
                         image_inputs=image_inputs,
+                        image_resolution=image_resolution,
+                        thinking_level=thinking_level,
                     ),
                     google_cookies=google_cookies,
                     token_id=token_id,

@@ -169,14 +169,61 @@ class FlowFrontendMixin:
             "IMAGE_ASPECT_RATIO_PORTRAIT": 2,
             "IMAGE_ASPECT_RATIO_16_9": 3,
             "IMAGE_ASPECT_RATIO_LANDSCAPE": 3,
-            "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_THREE": 5,
             "IMAGE_ASPECT_RATIO_PORTRAIT_THREE_FOUR": 4,
+            "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_THREE": 5,
+            "IMAGE_ASPECT_RATIO_PORTRAIT_TWO_THREE": 6,
+            "IMAGE_ASPECT_RATIO_LANDSCAPE_THREE_TWO": 7,
+            "IMAGE_ASPECT_RATIO_PORTRAIT_FOUR_FIVE": 8,
+            "IMAGE_ASPECT_RATIO_LANDSCAPE_FIVE_FOUR": 9,
+            "IMAGE_ASPECT_RATIO_ULTRAWIDE": 10,
+            "IMAGE_ASPECT_RATIO_PORTRAIT_ONE_FOUR": 11,
+            "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_ONE": 12,
+            "IMAGE_ASPECT_RATIO_PORTRAIT_ONE_EIGHT": 13,
+            "IMAGE_ASPECT_RATIO_LANDSCAPE_EIGHT_ONE": 14,
         }
         try:
             return mapping[str(aspect_ratio or "").strip().upper()]
         except KeyError as exc:
             raise ValueError(
                 f"Unsupported Flow image aspect ratio: {aspect_ratio}"
+            ) from exc
+
+    @staticmethod
+    def _map_frontend_thinking_level(thinking_level: Optional[str]) -> Optional[int]:
+        if thinking_level is None:
+            return None
+        mapping = {
+            "minimal": 1,
+            "low": 2,
+            "medium": 3,
+            "high": 4,
+        }
+        normalized = str(thinking_level).strip().lower()
+        if not normalized:
+            return None
+        try:
+            return mapping[normalized]
+        except KeyError as exc:
+            raise ValueError(
+                f"Unsupported Flow image thinking level: {thinking_level}"
+            ) from exc
+
+    @staticmethod
+    def _map_frontend_image_resolution(image_resolution: Optional[str]) -> Optional[int]:
+        if image_resolution is None:
+            return None
+        mapping = {
+            "1k": 1,
+            "2k": 2,
+        }
+        normalized = str(image_resolution).strip().lower()
+        if not normalized:
+            return None
+        try:
+            return mapping[normalized]
+        except KeyError as exc:
+            raise ValueError(
+                f"Unsupported Flow image resolution: {image_resolution}"
             ) from exc
 
     @staticmethod
@@ -208,6 +255,8 @@ class FlowFrontendMixin:
         recaptcha_token: str,
         session_id: str,
         image_inputs: Optional[List[Dict[str, Any]]] = None,
+        image_resolution: Optional[str] = None,
+        thinking_level: Optional[str] = None,
     ) -> List[Any]:
         reference_media_ids = [
             str(image_input.get("name") or image_input.get("mediaId") or "").strip()
@@ -233,8 +282,14 @@ class FlowFrontendMixin:
             session_id,
             str(uuid.uuid4()).upper(),
         ]
-        if reference_media_ids:
-            request.append(4)
+        thinking_code = self._map_frontend_thinking_level(thinking_level)
+        resolution_code = self._map_frontend_image_resolution(image_resolution)
+        if thinking_code is None and reference_media_ids:
+            thinking_code = 4
+        if resolution_code is not None:
+            request.extend([thinking_code, None, None, resolution_code])
+        elif thinking_code is not None:
+            request.append(thinking_code)
         return [
             None,
             [request],

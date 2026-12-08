@@ -49,7 +49,11 @@ def get_required_paygate_tier_for_model(model_name: Optional[str]) -> str:
     ):
         return PAYGATE_TIER_TWO
 
-    if normalized.endswith("-2k") or normalized.endswith("_1080p"):
+    if (
+        normalized.endswith("-2k")
+        or normalized.endswith("_1080p")
+        or "nano-banana-3" in normalized
+    ):
         return PAYGATE_TIER_ONE
 
     return PAYGATE_TIER_NOT_PAID

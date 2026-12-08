@@ -1135,6 +1135,64 @@ def _apply_current_flow_model_catalog():
         and entry.get("model_name") == "BELUGA"
     ]
     for model_id, entry in image_variants:
+        nb3_entry = dict(entry)
+        nb3_entry["model_name"] = "BELUGA_THINKING_MED"
+        nb3_entry["thinking_level"] = "medium"
+        if nb3_entry.get("upsample") == "UPSAMPLE_IMAGE_RESOLUTION_2K":
+            nb3_entry.pop("upsample", None)
+            nb3_entry["image_resolution"] = "2k"
+        else:
+            nb3_entry["image_resolution"] = "1k"
+        register(
+            model_id.replace("gemini-3.1-flash-image-", "nano-banana-3-", 1),
+            nb3_entry,
+            "Nano Banana 3",
+        )
+
+    extra_image_aspects = (
+        ("three-two", "IMAGE_ASPECT_RATIO_LANDSCAPE_THREE_TWO"),
+        ("two-three", "IMAGE_ASPECT_RATIO_PORTRAIT_TWO_THREE"),
+        ("five-four", "IMAGE_ASPECT_RATIO_LANDSCAPE_FIVE_FOUR"),
+        ("four-five", "IMAGE_ASPECT_RATIO_PORTRAIT_FOUR_FIVE"),
+        ("ultrawide", "IMAGE_ASPECT_RATIO_ULTRAWIDE"),
+        ("four-one", "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_ONE"),
+        ("one-four", "IMAGE_ASPECT_RATIO_PORTRAIT_ONE_FOUR"),
+        ("eight-one", "IMAGE_ASPECT_RATIO_LANDSCAPE_EIGHT_ONE"),
+        ("one-eight", "IMAGE_ASPECT_RATIO_PORTRAIT_ONE_EIGHT"),
+    )
+    for aspect_slug, aspect_enum in extra_image_aspects:
+        for size_suffix, extra_cfg in (
+            ("", {"image_resolution": "1k"}),
+            ("-2k", {"image_resolution": "2k"}),
+            ("-4k", {"image_resolution": "1k", "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K"}),
+        ):
+            MODEL_CONFIG[f"nano-banana-3-{aspect_slug}{size_suffix}"] = {
+                "type": "image",
+                "model_name": "BELUGA_THINKING_MED",
+                "aspect_ratio": aspect_enum,
+                "thinking_level": "medium",
+                "listed": False,
+                "display_name": "Nano Banana 3",
+                **extra_cfg,
+            }
+            MODEL_CONFIG[f"gemini-3.1-flash-image-{aspect_slug}{size_suffix}"] = {
+                "type": "image",
+                "model_name": "BELUGA",
+                "aspect_ratio": aspect_enum,
+                "listed": False,
+                "display_name": "Nano Banana 2.1",
+                **(
+                    {"upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K"}
+                    if size_suffix == "-4k"
+                    else (
+                        {"upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K"}
+                        if size_suffix == "-2k"
+                        else {}
+                    )
+                ),
+            }
+
+    for model_id, entry in image_variants:
         entry["model_name"] = "BELUGA"
         register(model_id, entry, "Nano Banana 2.1")
         lite_entry = dict(entry)
@@ -2296,6 +2354,8 @@ class GenerationHandler:
                 token_image_concurrency=token.image_concurrency,
                 progress_callback=_image_progress_callback,
                 google_cookies=getattr(token, "google_cookies", None),
+                image_resolution=model_config.get("image_resolution"),
+                thinking_level=model_config.get("thinking_level"),
             )
             if image_trace is not None:
                 image_trace["generate_api_ms"] = int(

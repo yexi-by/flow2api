@@ -98,30 +98,46 @@ class ImageModelCatalogTests(unittest.TestCase):
     def test_current_default_and_lite_families_have_matching_variants(self):
         primary_prefix = "gemini-3.1-flash-image-"
         lite_prefix = "gemini-3.1-flash-lite-image-"
+        nb3_prefix = "nano-banana-3-"
         primary = {
             name: entry
             for name, entry in MODEL_CONFIG.items()
-            if name.startswith(primary_prefix)
+            if name.startswith(primary_prefix) and entry.get("listed")
         }
         lite = {
             name: entry
             for name, entry in MODEL_CONFIG.items()
-            if name.startswith(lite_prefix)
+            if name.startswith(lite_prefix) and entry.get("listed")
+        }
+        nb3 = {
+            name: entry
+            for name, entry in MODEL_CONFIG.items()
+            if name.startswith(nb3_prefix) and entry.get("listed")
         }
         self.assertEqual(len(primary), 15)
         self.assertEqual(len(lite), 15)
+        self.assertEqual(len(nb3), 15)
         for name, entry in primary.items():
             counterpart = lite[name.replace(primary_prefix, lite_prefix, 1)]
+            nb3_entry = nb3[name.replace(primary_prefix, nb3_prefix, 1)]
             self.assertEqual(entry["model_name"], "BELUGA")
             self.assertEqual(counterpart["model_name"], "HARBOR_SEAL")
+            self.assertEqual(nb3_entry["model_name"], "BELUGA_THINKING_MED")
             self.assertEqual(entry["aspect_ratio"], counterpart["aspect_ratio"])
+            self.assertEqual(entry["aspect_ratio"], nb3_entry["aspect_ratio"])
             self.assertEqual(entry.get("upsample"), counterpart.get("upsample"))
+            if entry.get("upsample") == "UPSAMPLE_IMAGE_RESOLUTION_2K":
+                self.assertEqual(nb3_entry.get("image_resolution"), "2k")
+                self.assertIsNone(nb3_entry.get("upsample"))
+            elif entry.get("upsample") == "UPSAMPLE_IMAGE_RESOLUTION_4K":
+                self.assertEqual(nb3_entry.get("upsample"), "UPSAMPLE_IMAGE_RESOLUTION_4K")
             self.assertTrue(entry["listed"])
             self.assertTrue(counterpart["listed"])
+            self.assertTrue(nb3_entry["listed"])
         openai = {entry["id"] for entry in _get_openai_model_catalog()}
         gemini = _get_gemini_model_catalog()
-        self.assertTrue(set(primary) | set(lite) <= openai)
-        self.assertTrue(set(primary) | set(lite) <= set(gemini))
+        self.assertTrue(set(primary) | set(lite) | set(nb3) <= openai)
+        self.assertTrue(set(primary) | set(lite) | set(nb3) <= set(gemini))
         self.assertEqual(
             MODEL_CONFIG["gemini-3.0-pro-image-landscape"]["model_name"], "GEM_PIX_2"
         )
@@ -133,13 +149,33 @@ class ImageModelCatalogTests(unittest.TestCase):
                 for entry in MODEL_CONFIG.values()
                 if entry["type"] == "image"
             },
-            {"BELUGA", "HARBOR_SEAL", "GEM_PIX_2"},
+            {"BELUGA", "HARBOR_SEAL", "GEM_PIX_2", "BELUGA_THINKING_MED"},
         )
         for name in (
             "imagen-4.0-generate-preview-landscape",
             "imagen-4.0-generate-preview-portrait",
         ):
             self.assertNotIn(name, MODEL_CONFIG)
+
+    def test_nano_banana_3_aliases_and_extended_ratios(self):
+        request = types.SimpleNamespace(
+            generationConfig=types.SimpleNamespace(
+                aspectRatio="21:9",
+                imageSize="2k",
+            )
+        )
+        resolved = resolve_model_name(
+            "nano-banana-3",
+            request=request,
+            model_config=MODEL_CONFIG,
+        )
+        self.assertEqual(resolved, "nano-banana-3-ultrawide-2k")
+        self.assertEqual(MODEL_CONFIG[resolved]["model_name"], "BELUGA_THINKING_MED")
+        self.assertEqual(MODEL_CONFIG[resolved]["image_resolution"], "2k")
+        self.assertEqual(
+            resolve_model_name("gemini-nano-banana-3", model_config=MODEL_CONFIG),
+            "nano-banana-3-landscape",
+        )
 
     def test_lite_base_alias_resolves_ratio_and_upsample(self):
         request = types.SimpleNamespace(

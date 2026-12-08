@@ -20,6 +20,10 @@ from ..core.logger import debug_logger
 # 简化模型名 → 基础模型名前缀 的映射
 # ──────────────────────────────────────────────
 IMAGE_BASE_MODELS = {
+    # Nano Banana 3 (BELUGA_THINKING_MED / paper_volcano)
+    "nano-banana-3": "nano-banana-3",
+    "nano-banana-3-image": "nano-banana-3",
+    "gemini-nano-banana-3": "nano-banana-3",
     # Gemini 3.0 Pro (GEM_PIX_2)
     "gemini-3.0-pro-image": "gemini-3.0-pro-image",
     # Nano Banana 2.1, with the existing Gemini 3.1 alias retained.
@@ -32,12 +36,21 @@ IMAGE_BASE_MODELS = {
 # 支持 Gemini 原生格式 ("16:9") 和内部格式 ("landscape")
 # ──────────────────────────────────────────────
 ASPECT_RATIO_MAP = {
-    # Gemini 标准 ratio 格式
+    # Gemini / Flow 标准 ratio 格式
     "16:9": "landscape",
     "9:16": "portrait",
     "1:1": "square",
     "4:3": "four-three",
     "3:4": "three-four",
+    "3:2": "three-two",
+    "2:3": "two-three",
+    "5:4": "five-four",
+    "4:5": "four-five",
+    "21:9": "ultrawide",
+    "4:1": "four-one",
+    "1:4": "one-four",
+    "8:1": "eight-one",
+    "1:8": "one-eight",
     # 英文名直接映射
     "landscape": "landscape",
     "portrait": "portrait",
@@ -46,15 +59,51 @@ ASPECT_RATIO_MAP = {
     "three-four": "three-four",
     "four_three": "four-three",
     "three_four": "three-four",
+    "three-two": "three-two",
+    "three_two": "three-two",
+    "two-three": "two-three",
+    "two_three": "two-three",
+    "five-four": "five-four",
+    "five_four": "five-four",
+    "four-five": "four-five",
+    "four_five": "four-five",
+    "ultrawide": "ultrawide",
+    "four-one": "four-one",
+    "four_one": "four-one",
+    "one-four": "one-four",
+    "one_four": "one-four",
+    "eight-one": "eight-one",
+    "eight_one": "eight-one",
+    "one-eight": "one-eight",
+    "one_eight": "one-eight",
     # 大写形式
     "LANDSCAPE": "landscape",
     "PORTRAIT": "portrait",
     "SQUARE": "square",
+    "ULTRAWIDE": "ultrawide",
 }
+
+ALL_FLOW_IMAGE_ASPECTS = [
+    "landscape",
+    "portrait",
+    "square",
+    "four-three",
+    "three-four",
+    "three-two",
+    "two-three",
+    "five-four",
+    "four-five",
+    "ultrawide",
+    "four-one",
+    "one-four",
+    "eight-one",
+    "one-eight",
+]
 
 # 每个基础模型支持的 aspectRatio 列表
 # 如果请求的 ratio 不在支持列表中，降级到默认值
 MODEL_SUPPORTED_ASPECTS = {
+    "nano-banana-3": list(ALL_FLOW_IMAGE_ASPECTS),
     "gemini-3.0-pro-image": [
         "landscape",
         "portrait",
@@ -62,13 +111,7 @@ MODEL_SUPPORTED_ASPECTS = {
         "four-three",
         "three-four",
     ],
-    "gemini-3.1-flash-image": [
-        "landscape",
-        "portrait",
-        "square",
-        "four-three",
-        "three-four",
-    ],
+    "gemini-3.1-flash-image": list(ALL_FLOW_IMAGE_ASPECTS),
     "gemini-3.1-flash-lite-image": [
         "landscape", "portrait", "square", "four-three", "three-four",
     ],
@@ -76,6 +119,7 @@ MODEL_SUPPORTED_ASPECTS = {
 
 # 每个基础模型支持的 imageSize（分辨率）列表
 MODEL_SUPPORTED_SIZES = {
+    "nano-banana-3": ["2k", "4k"],
     "gemini-3.0-pro-image": ["2k", "4k"],
     "gemini-3.1-flash-image": ["2k", "4k"],
     "gemini-3.1-flash-lite-image": ["2k", "4k"],

@@ -91,6 +91,25 @@ class FlowClientImageGenerationArgumentTests(unittest.TestCase):
                 self.assertIsNone(request[2])
                 self.assertEqual(len(request), 14)
 
+    def test_nano_banana_3_thinking_resolution_and_extended_aspect_ratio(self):
+        argument = self.client._build_frontend_image_generation_argument(
+            project_id=PROJECT_ID,
+            prompt="a golden banana",
+            model_name="BELUGA_THINKING_MED",
+            aspect_ratio="IMAGE_ASPECT_RATIO_ULTRAWIDE",
+            recaptcha_token="recaptcha-token",
+            session_id="session-id",
+            image_resolution="2k",
+            thinking_level="medium",
+        )
+        request = argument[1][0]
+        self.assertEqual(request[4], 10)
+        self.assertEqual(request[5], "BELUGA_THINKING_MED")
+        self.assertEqual(len(request), 18)
+        self.assertEqual(request[14], 3)
+        self.assertEqual(request[15:17], [None, None])
+        self.assertEqual(request[17], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
