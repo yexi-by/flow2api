@@ -426,6 +426,7 @@
     "处理中": "处理中",
     "正在放大到2K": "正在放大到2K",
     "正在放大到4K": "正在放大到4K",
+    "正在放大到8K": "正在放大到8K",
     "正在放大到1080P": "正在放大到1080P",
     "{0}结果已返回": "{0}结果已返回",
     "已返回结果": "已返回结果",
@@ -499,7 +500,16 @@
     "放大视频": "放大视频",
     "图片结果已返回": "图片结果已返回",
     "视频结果已返回": "视频结果已返回",
-    "操作类型:": "操作类型:"
+    "操作类型:": "操作类型:",
+    "触发限流 (429_rate_limit)": "触发限流 (429_rate_limit)",
+    "最近校验成功": "最近校验成功",
+    "禁用原因": "禁用原因",
+    "最近刷新结果": "最近刷新结果",
+    "最近刷新时间": "最近刷新时间",
+    "暂无刷新记录": "暂无刷新记录",
+    "账号状态与诊断": "账号状态与诊断",
+    "复制诊断": "复制诊断",
+    "诊断信息已复制": "诊断信息已复制"
   },
   "en": {
     "管理控制台 - Flow2API": "Admin Console - Flow2API",
@@ -928,6 +938,7 @@
     "处理中": "Processing",
     "正在放大到2K": "Upscaling to 2K",
     "正在放大到4K": "Upscaling to 4K",
+    "正在放大到8K": "Upscaling to 8K",
     "正在放大到1080P": "Upscaling to 1080p",
     "{0}结果已返回": "{0} result returned",
     "已返回结果": "Result returned",
@@ -1001,6 +1012,15 @@
     "放大视频": "Upscale video",
     "图片结果已返回": "Image result returned",
     "视频结果已返回": "Video result returned",
-    "操作类型:": "Operation:"
+    "操作类型:": "Operation:",
+    "触发限流 (429_rate_limit)": "Rate limited (429_rate_limit)",
+    "最近校验成功": "Last session check succeeded",
+    "禁用原因": "Disable reason",
+    "最近刷新结果": "Last refresh result",
+    "最近刷新时间": "Last refresh time",
+    "暂无刷新记录": "No refresh records yet",
+    "账号状态与诊断": "Account status & diagnostics",
+    "复制诊断": "Copy diagnostics",
+    "诊断信息已复制": "Diagnostic details copied"
   }
 }

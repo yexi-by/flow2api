@@ -6,6 +6,7 @@ import base64
 import json
 import mimetypes
 import re
+import time
 from urllib.parse import urlparse
 
 from curl_cffi.requests import AsyncSession
@@ -19,10 +20,15 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict
 
 from ..core.auth import AuthManager, verify_api_key_flexible
 from ..core.logger import debug_logger
-from ..core.model_resolver import get_base_model_aliases, resolve_model_name
+from ..core.model_resolver import (
+    extract_thinking_level,
+    get_base_model_aliases,
+    resolve_model_name,
+)
 from ..core.models import (
     ChatCompletionRequest,
     ChatMessage,
@@ -81,6 +87,21 @@ GEMINI_STATUS_MAP = {
 generation_handler: GenerationHandler = None
 
 
+class ImageGenerationRequest(BaseModel):
+    """OpenAI-compatible /v1/images/generations request payload."""
+
+    prompt: str
+    model: str = "nano-banana-3"
+    n: Optional[int] = 1
+    size: Optional[str] = None
+    quality: Optional[str] = None
+    response_format: Optional[str] = "url"
+    image: Optional[str] = None
+    images: Optional[List[str]] = None
+
+    model_config = ConfigDict(extra="allow")
+
+
 @dataclass
 class NormalizedGenerationRequest:
     """Internal request shape shared by OpenAI and Gemini entrypoints."""
@@ -90,6 +111,7 @@ class NormalizedGenerationRequest:
     images: List[bytes]
     messages: Optional[List[ChatMessage]] = None
     video_media_id: Optional[str] = None
+    thinking_level: Optional[str] = None
 
 
 def set_generation_handler(handler: GenerationHandler):
@@ -345,6 +367,9 @@ async def _append_openai_reference_images(
     model_config = MODEL_CONFIG.get(model)
     if not model_config or model_config["type"] != "image" or len(messages) <= 1:
         return images
+    max_images = model_config.get("max_images")
+    if max_images is not None and len(images) >= max_images:
+        return images
 
     debug_logger.log_info(f"[CONTEXT] 开始查找历史参考图，消息数量: {len(messages)}")
 
@@ -467,6 +492,7 @@ async def _normalize_openai_request(
             images=images,
             messages=request.messages,
             video_media_id=video_media_id,
+            thinking_level=extract_thinking_level(request),
         )
 
     if request.contents:
@@ -476,6 +502,9 @@ async def _normalize_openai_request(
         )
         normalized = await _normalize_gemini_request(request.model, gemini_request)
         normalized.messages = request.messages
+        normalized.thinking_level = (
+            extract_thinking_level(request) or normalized.thinking_level
+        )
         return normalized
 
     raise HTTPException(status_code=400, detail="Messages or contents cannot be empty")
@@ -510,6 +539,7 @@ async def _normalize_gemini_request(
         model=resolved_model,
         prompt=prompt,
         images=images,
+        thinking_level=extract_thinking_level(request),
     )
 
 
@@ -519,6 +549,7 @@ async def _collect_non_stream_result(
     images: List[bytes],
     base_url_override: Optional[str] = None,
     video_media_id: Optional[str] = None,
+    thinking_level: Optional[str] = None,
 ) -> str:
     handler = _ensure_generation_handler()
     result = None
@@ -529,6 +560,7 @@ async def _collect_non_stream_result(
         stream=False,
         base_url_override=base_url_override,
         video_media_id=video_media_id,
+        thinking_level=thinking_level,
     ):
         result = chunk
 
@@ -760,6 +792,7 @@ async def _iterate_openai_stream(
         stream=True,
         base_url_override=base_url_override,
         video_media_id=normalized.video_media_id,
+        thinking_level=normalized.thinking_level,
     ):
         if chunk.startswith("data: "):
             yield chunk
@@ -784,6 +817,7 @@ async def _iterate_gemini_stream(
         stream=True,
         base_url_override=base_url_override,
         video_media_id=normalized.video_media_id,
+        thinking_level=normalized.thinking_level,
     ):
         if chunk.startswith("data: "):
             payload_text = chunk[6:].strip()
@@ -911,9 +945,98 @@ async def create_chat_completion(
                 normalized.images,
                 base_url_override=request_base_url,
                 video_media_id=normalized.video_media_id,
+                thinking_level=normalized.thinking_level,
             )
         )
         return _build_openai_json_response(payload)
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/v1/images/generations")
+async def create_image_generation(
+    request: ImageGenerationRequest,
+    raw_request: Request,
+    api_key: str = Depends(verify_api_key_flexible),
+):
+    """OpenAI-compatible image generation endpoint."""
+    try:
+        prompt = (request.prompt or "").strip()
+        if not prompt:
+            raise HTTPException(status_code=400, detail="Prompt cannot be empty")
+
+        images: List[bytes] = []
+        if request.images:
+            for uri in request.images:
+                images.append(await _load_image_bytes_from_uri(uri))
+        if request.image:
+            images.append(await _load_image_bytes_from_uri(request.image))
+
+        resolved_model = _resolve_request_model(
+            request.model, request, images=images
+        )
+        model_cfg = MODEL_CONFIG.get(resolved_model)
+        if not model_cfg:
+            raise HTTPException(
+                status_code=400, detail=f"Unsupported model: {resolved_model}"
+            )
+        if model_cfg.get("type") != "image":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Model {resolved_model} is not an image generation model",
+            )
+
+        thinking_level = extract_thinking_level(request)
+        request_base_url = _get_request_base_url(raw_request)
+
+        payload = _enrich_payload_with_direct_url(
+            _parse_handler_result(
+                await _collect_non_stream_result(
+                    resolved_model,
+                    prompt,
+                    images,
+                    base_url_override=request_base_url,
+                    thinking_level=thinking_level,
+                )
+            )
+        )
+        if "error" in payload:
+            return _build_openai_json_response(payload)
+
+        image_url = _extract_url_from_openai_payload(payload)
+        if not image_url:
+            raise HTTPException(
+                status_code=502, detail="Generation failed: No image URL returned"
+            )
+
+        response_format = (request.response_format or "url").strip().lower()
+        if response_format == "b64_json":
+            if image_url.startswith("data:image"):
+                match = DATA_URL_RE.match(image_url)
+                if not match:
+                    raise HTTPException(status_code=502, detail="Invalid image data URL")
+                b64_data = match.group("data")
+            else:
+                image_bytes = await retrieve_image_data(image_url)
+                if not image_bytes:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Failed to retrieve image bytes from {image_url}",
+                    )
+                b64_data = base64.b64encode(image_bytes).decode("ascii")
+            data_item: Dict[str, Any] = {"b64_json": b64_data}
+        else:
+            data_item = {"url": image_url}
+
+        return JSONResponse(
+            content={
+                "created": int(time.time()),
+                "data": [data_item],
+            }
+        )
 
     except HTTPException:
         raise
@@ -945,6 +1068,7 @@ async def generate_content(
                     normalized.images,
                     base_url_override=request_base_url,
                     video_media_id=normalized.video_media_id,
+                    thinking_level=normalized.thinking_level,
                 )
             )
         )

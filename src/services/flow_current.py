@@ -40,6 +40,27 @@ class CurrentFlowClientMixin:
     CURRENT_IMAGE_MODELS = frozenset(
         {"BELUGA", "HARBOR_SEAL", "GEM_PIX_2", "BELUGA_THINKING_MED"}
     )
+    # Flow nzlxg (_.TB) 响应字段 2（payload[1]）对应的官方 UserPaygateTier 枚举（前端 q0a）
+    FLOW_PAYGATE_TIER_ENUM = {
+        0: "PAYGATE_TIER_UNSPECIFIED",
+        1: "PAYGATE_TIER_ONE",
+        2: "PAYGATE_TIER_TWO",
+        3: "PAYGATE_TIER_NOT_PAID",
+        4: "PAYGATE_TIER_UNSUBSCRIBED_WITH_CREDITS",
+        5: "PAYGATE_TIER_ZERO",
+        6: "PAYGATE_TIER_EXEMPT",
+        7: "PAYGATE_TIER_GEMNOVA",
+        8: "PAYGATE_TIER_TIER1P5",
+    }
+    # Flow nzlxg (_.TB) 响应字段 4（payload[3]）对应的官方 serviceTier 枚举（1=Free, 2=Pro, 3=Ultra）
+    FLOW_SERVICE_TIER_TO_PAYGATE = {
+        1: "PAYGATE_TIER_NOT_PAID",
+        2: "PAYGATE_TIER_ONE",
+        3: "PAYGATE_TIER_TWO",
+    }
+    # 仅在 nzlxg 未返回有效 userPaygateTier 与 serviceTier 时的稳健回退阈值：
+    # Google AI Pro 月额度为 1000 积分，Google AI Ultra 月额度为 25000 积分（历史 12500）。
+    ULTRA_CREDITS_FALLBACK_THRESHOLD = 10000
 
     def _get_runtime_config(self):
         raise NotImplementedError
@@ -198,6 +219,102 @@ class CurrentFlowClientMixin:
             project_id=project_id,
         )
 
+    @staticmethod
+    def _coerce_non_bool_int(value: Any) -> Optional[int]:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return int(value)
+        return None
+
+    @classmethod
+    def _parse_nzlxg_credits_payload(cls, payload: Any) -> Dict[str, Any]:
+        """Parse Flow nzlxg (_.TB) JSPB array into credits and canonical account tier.
+
+        Verified wire layout (0-based JSPB index = proto field - 1):
+          [0] field 1: total credits (int; proto3 may serialize 0 as null)
+          [1] field 2: userPaygateTier enum (q0a: 1=Pro, 2=Ultra, 3/5=Free, ...)
+          [2] field 3: sku enum
+          [3] field 4: serviceTier enum (1=Free, 2=Pro, 3=Ultra)
+          [4] field 5: topUpCredits (int)
+          [5] field 6: subscriptionCredits (int)
+          [6] field 7: nextRefillTimestamp ([seconds, nanos])
+        """
+        credits = 0
+        raw_tier_slot: Any = None
+        service_tier_slot: Any = None
+        subscription_credits: Optional[int] = None
+
+        if isinstance(payload, dict):
+            parsed_credits = cls._coerce_non_bool_int(payload.get("credits"))
+            credits = max(0, parsed_credits) if parsed_credits is not None else 0
+            raw_tier_slot = payload.get("userPaygateTier")
+            service_tier_slot = payload.get("serviceTier")
+            subscription_credits = cls._coerce_non_bool_int(
+                payload.get("subscriptionCredits")
+            )
+        elif isinstance(payload, list):
+            if payload:
+                parsed_credits = cls._coerce_non_bool_int(payload[0])
+                if parsed_credits is not None:
+                    credits = max(0, parsed_credits)
+            if len(payload) > 1:
+                raw_tier_slot = payload[1]
+            if len(payload) > 3:
+                service_tier_slot = payload[3]
+            if len(payload) > 5:
+                subscription_credits = cls._coerce_non_bool_int(payload[5])
+
+        raw_paygate_tier: Optional[str] = None
+        if isinstance(raw_tier_slot, str):
+            candidate = raw_tier_slot.strip().upper()
+            if candidate.startswith("PAYGATE_TIER_"):
+                raw_paygate_tier = candidate
+        else:
+            tier_code = cls._coerce_non_bool_int(raw_tier_slot)
+            if tier_code is not None and tier_code in cls.FLOW_PAYGATE_TIER_ENUM:
+                raw_paygate_tier = cls.FLOW_PAYGATE_TIER_ENUM[tier_code]
+
+        service_tier = cls._coerce_non_bool_int(service_tier_slot)
+        if service_tier not in cls.FLOW_SERVICE_TIER_TO_PAYGATE:
+            service_tier = None
+
+        # 1. 优先信任显式主档位枚举（PAYGATE_TIER_TWO / PAYGATE_TIER_ONE / NOT_PAID / ZERO）
+        if raw_paygate_tier == "PAYGATE_TIER_TWO":
+            canonical_tier = "PAYGATE_TIER_TWO"
+        elif raw_paygate_tier == "PAYGATE_TIER_ONE":
+            canonical_tier = "PAYGATE_TIER_ONE"
+        elif raw_paygate_tier in {"PAYGATE_TIER_NOT_PAID", "PAYGATE_TIER_ZERO"}:
+            canonical_tier = "PAYGATE_TIER_NOT_PAID"
+        # 2. 次优使用上游运行时能力档位 serviceTier（兼容 EXEMPT / TIER1P5 / GEMNOVA / UNSPECIFIED）
+        elif service_tier is not None:
+            canonical_tier = cls.FLOW_SERVICE_TIER_TO_PAYGATE[service_tier]
+        # 3. 无 serviceTier 时对特殊 paygate 枚举做确定性归一
+        elif raw_paygate_tier == "PAYGATE_TIER_EXEMPT":
+            canonical_tier = "PAYGATE_TIER_TWO"
+        elif raw_paygate_tier in {"PAYGATE_TIER_TIER1P5", "PAYGATE_TIER_GEMNOVA"}:
+            canonical_tier = "PAYGATE_TIER_ONE"
+        elif raw_paygate_tier == "PAYGATE_TIER_UNSUBSCRIBED_WITH_CREDITS":
+            canonical_tier = "PAYGATE_TIER_NOT_PAID"
+        # 4. 当响应被截断或未携带任何显式 tier 字段时，按积分阈值回退
+        else:
+            effective_credits = max(credits, subscription_credits or 0)
+            if effective_credits >= cls.ULTRA_CREDITS_FALLBACK_THRESHOLD:
+                canonical_tier = "PAYGATE_TIER_TWO"
+            elif effective_credits > 0:
+                canonical_tier = "PAYGATE_TIER_ONE"
+            else:
+                canonical_tier = "PAYGATE_TIER_NOT_PAID"
+
+        result: Dict[str, Any] = {
+            "credits": credits,
+            "userPaygateTier": canonical_tier,
+            "frontendRpc": "nzlxg",
+        }
+        if raw_paygate_tier and raw_paygate_tier != "PAYGATE_TIER_UNSPECIFIED":
+            result["rawUserPaygateTier"] = raw_paygate_tier
+        if service_tier is not None:
+            result["serviceTier"] = service_tier
+        return result
+
     async def get_credits(
         self,
         at: str = "",
@@ -210,22 +327,7 @@ class CurrentFlowClientMixin:
             google_cookies=google_cookies,
             token_id=token_id,
         )
-        values = payload if isinstance(payload, list) else []
-        credits = next(
-            (
-                int(value)
-                for value in values
-                if isinstance(value, (int, float)) and not isinstance(value, bool)
-            ),
-            0,
-        )
-        return {
-            "credits": credits,
-            "userPaygateTier": (
-                "PAYGATE_TIER_ONE" if credits > 0 else "PAYGATE_TIER_NOT_PAID"
-            ),
-            "frontendRpc": "nzlxg",
-        }
+        return self._parse_nzlxg_credits_payload(payload)
 
     async def get_media(
         self,
@@ -489,6 +591,24 @@ class CurrentFlowClientMixin:
                     await self._notify_browser_captcha_request_finished(browser_id)
         raise last_error or RuntimeError("Flow frontend image generation failed")
 
+    @staticmethod
+    def _map_upsample_image_resolution(target_resolution: Optional[str]) -> int:
+        """Map target upsample resolution to Flow SPrCad enum (MSb):
+        1 = UPSAMPLE_IMAGE_RESOLUTION_2K,
+        2 = UPSAMPLE_IMAGE_RESOLUTION_4K,
+        3 = UPSAMPLE_IMAGE_RESOLUTION_E (8K-tier).
+        """
+        normalized = str(target_resolution or "").strip().upper()
+        if (
+            normalized in {"UPSAMPLE_IMAGE_RESOLUTION_E", "UPSAMPLER_E", "3"}
+            or "RESOLUTION_E" in normalized
+            or "8K" in normalized
+        ):
+            return 3
+        if normalized == "2" or "4K" in normalized:
+            return 2
+        return 1
+
     async def upsample_image(
         self,
         at: str,
@@ -510,9 +630,8 @@ class CurrentFlowClientMixin:
         if not token:
             raise RuntimeError("Failed to obtain reCAPTCHA token for image upsample")
         try:
-            # The page sends enum values (verified by capturing the real UI request):
-            # 1 = 2K, 2 = 4K.
-            resolution = 2 if "4K" in str(target_resolution).upper() else 1
+            # Official Flow JS enum MSb: 1 = 2K, 2 = 4K, 3 = UPSAMPLE_IMAGE_RESOLUTION_E (8K).
+            resolution = self._map_upsample_image_resolution(target_resolution)
             payload = await self._current_rpc(
                 rpc_id="SPrCad",
                 argument=[

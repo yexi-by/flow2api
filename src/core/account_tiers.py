@@ -10,9 +10,21 @@ PAYGATE_TIER_TWO = "PAYGATE_TIER_TWO"
 
 def normalize_user_paygate_tier(user_paygate_tier: Optional[str]) -> str:
     """Normalize an account tier, defaulting unknown values to free tier."""
-    normalized = (user_paygate_tier or "").strip()
-    if normalized in {PAYGATE_TIER_NOT_PAID, PAYGATE_TIER_ONE, PAYGATE_TIER_TWO}:
-        return normalized
+    normalized = (user_paygate_tier or "").strip().upper()
+    if normalized in {PAYGATE_TIER_TWO, "PAYGATE_TIER_EXEMPT"}:
+        return PAYGATE_TIER_TWO
+    if normalized in {
+        PAYGATE_TIER_ONE,
+        "PAYGATE_TIER_TIER1P5",
+        "PAYGATE_TIER_GEMNOVA",
+    }:
+        return PAYGATE_TIER_ONE
+    if normalized in {
+        PAYGATE_TIER_NOT_PAID,
+        "PAYGATE_TIER_ZERO",
+        "PAYGATE_TIER_UNSUBSCRIBED_WITH_CREDITS",
+    }:
+        return PAYGATE_TIER_NOT_PAID
     return PAYGATE_TIER_NOT_PAID
 
 
@@ -43,7 +55,9 @@ def get_required_paygate_tier_for_model(model_name: Optional[str]) -> str:
         return PAYGATE_TIER_NOT_PAID
 
     if (
-        normalized.endswith("-4k")
+        normalized.endswith("-8k")
+        or normalized.endswith("_8k")
+        or normalized.endswith("-4k")
         or normalized.endswith("_4k")
         or "_ultra" in normalized
     ):

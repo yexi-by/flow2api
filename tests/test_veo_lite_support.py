@@ -24,14 +24,28 @@ class VeoLiteModelResolverTests(unittest.TestCase):
     def test_public_catalog_exposes_current_flow_families(self):
         listed = {item["id"] for item in _get_openai_model_catalog()}
 
+        # Active public families remain listed.
         self.assertIn("veo-3.1-lite-4s-landscape", listed)
-        self.assertIn("veo-3.1-fast-4s-landscape", listed)
-        self.assertIn("veo-3.1-quality-4s-landscape", listed)
-        self.assertIn("omni-1.1-flash-4s-landscape", listed)
-        self.assertIn("veo-3.1-fast", listed)
-        self.assertIn("omni-1.1-flash", listed)
-        self.assertNotIn("veo_3_1_t2v_fast_landscape_4s", listed)
-        self.assertIn("veo_3_1_t2v_fast_landscape_4s", MODEL_CONFIG)
+        self.assertIn("veo-3.1-lite", listed)
+        self.assertIn("omni-1.2-flash-8s-landscape", listed)
+        self.assertIn("omni-1.2-flash", listed)
+        self.assertIn("nano-banana-3-square", listed)
+        self.assertIn("nano-banana-3-square-8k", listed)
+
+        # Retired Dec 5 families & legacy underscore IDs stay hidden from /v1/models
+        # while remaining callable as compatibility aliases in MODEL_CONFIG.
+        for hidden_alias in (
+            "veo-3.1-fast-4s-landscape",
+            "veo-3.1-quality-4s-landscape",
+            "omni-1.1-flash-4s-landscape",
+            "veo-3.1-fast",
+            "veo-3.1-quality",
+            "omni-1.1-flash",
+            "veo_3_1_t2v_fast_landscape_4s",
+        ):
+            self.assertNotIn(hidden_alias, listed)
+            self.assertIn(hidden_alias, MODEL_CONFIG)
+            self.assertFalse(MODEL_CONFIG[hidden_alias].get("listed"))
 
     def test_current_aliases_use_live_upstream_keys(self):
         self.assertEqual(

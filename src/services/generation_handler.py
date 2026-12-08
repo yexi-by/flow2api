@@ -18,6 +18,9 @@ from ..core.account_tiers import (
     normalize_user_paygate_tier,
     supports_model_for_tier,
 )
+# Re-export MODEL_CONFIG for backward compatibility with existing imports.
+from ..core.model_catalog import MODEL_CONFIG, get_known_video_model_keys
+from ..core.model_resolver import normalize_thinking_level
 from .file_cache import FileCache
 
 
@@ -40,1440 +43,17 @@ MAX_TOKEN_FAILOVER_ATTEMPTS = 6
 MAX_RISK_FAILOVER_ATTEMPTS = 3
 
 
-# Model configuration
-MODEL_CONFIG = {
-    # 图片生成 - GEM_PIX_2 (Gemini 3.0 Pro)
-    "gemini-3.0-pro-image-landscape": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE",
-    },
-    "gemini-3.0-pro-image-portrait": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT",
-    },
-    "gemini-3.0-pro-image-square": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_SQUARE",
-    },
-    "gemini-3.0-pro-image-four-three": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_THREE",
-    },
-    "gemini-3.0-pro-image-three-four": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT_THREE_FOUR",
-    },
-    # 图片生成 - GEM_PIX_2 (Gemini 3.0 Pro) 2K 放大版
-    "gemini-3.0-pro-image-landscape-2k": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K",
-    },
-    "gemini-3.0-pro-image-portrait-2k": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K",
-    },
-    "gemini-3.0-pro-image-square-2k": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_SQUARE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K",
-    },
-    "gemini-3.0-pro-image-four-three-2k": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_THREE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K",
-    },
-    "gemini-3.0-pro-image-three-four-2k": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT_THREE_FOUR",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K",
-    },
-    # 图片生成 - GEM_PIX_2 (Gemini 3.0 Pro) 4K 放大版
-    "gemini-3.0-pro-image-landscape-4k": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K",
-    },
-    "gemini-3.0-pro-image-portrait-4k": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K",
-    },
-    "gemini-3.0-pro-image-square-4k": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_SQUARE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K",
-    },
-    "gemini-3.0-pro-image-four-three-4k": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_THREE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K",
-    },
-    "gemini-3.0-pro-image-three-four-4k": {
-        "type": "image",
-        "model_name": "GEM_PIX_2",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT_THREE_FOUR",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K",
-    },
-    # 图片生成 - BELUGA (Nano Banana 2.1)
-    "gemini-3.1-flash-image-landscape": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE",
-    },
-    "gemini-3.1-flash-image-portrait": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT",
-    },
-    "gemini-3.1-flash-image-square": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_SQUARE",
-    },
-    "gemini-3.1-flash-image-four-three": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_THREE",
-    },
-    "gemini-3.1-flash-image-three-four": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT_THREE_FOUR",
-    },
-    "gemini-3.1-flash-image-landscape-2k": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K",
-    },
-    "gemini-3.1-flash-image-portrait-2k": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K",
-    },
-    "gemini-3.1-flash-image-square-2k": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_SQUARE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K",
-    },
-    "gemini-3.1-flash-image-four-three-2k": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_THREE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K",
-    },
-    "gemini-3.1-flash-image-three-four-2k": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT_THREE_FOUR",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K",
-    },
-    "gemini-3.1-flash-image-landscape-4k": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K",
-    },
-    "gemini-3.1-flash-image-portrait-4k": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K",
-    },
-    "gemini-3.1-flash-image-square-4k": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_SQUARE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K",
-    },
-    "gemini-3.1-flash-image-four-three-4k": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_THREE",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K",
-    },
-    "gemini-3.1-flash-image-three-four-4k": {
-        "type": "image",
-        "model_name": "BELUGA",
-        "aspect_ratio": "IMAGE_ASPECT_RATIO_PORTRAIT_THREE_FOUR",
-        "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K",
-    },
-    # ========== 文生视频 (T2V - Text to Video) ==========
-    # 不支持上传图片，只使用文本提示词生成
-    # veo_3_1_t2v_fast_portrait (竖屏)
-    # 上游模型名: veo_3_1_t2v_fast_portrait
-    "veo_3_1_t2v_fast_portrait": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_portrait",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": False,
-        "use_v2_model_config": True,
-    },
-    # veo_3_1_t2v_fast_landscape (横屏)
-    # 上游模型名: veo_3_1_t2v_fast
-    "veo_3_1_t2v_fast_landscape": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": False,
-        "use_v2_model_config": True,
-    },
-    # veo_3_1_t2v_fast_ultra (横竖屏)
-    "veo_3_1_t2v_fast_portrait_ultra": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_portrait_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": False,
-        "use_v2_model_config": True,
-    },
-    "veo_3_1_t2v_fast_ultra": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": False,
-        "use_v2_model_config": True,
-    },
-    # veo_3_1_t2v_fast_ultra_relaxed (横竖屏)
-    "veo_3_1_t2v_fast_portrait_ultra_relaxed": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_portrait_ultra_relaxed",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": False,
-        "use_v2_model_config": True,
-    },
-    "veo_3_1_t2v_fast_ultra_relaxed": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_ultra_relaxed",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": False,
-        "use_v2_model_config": True,
-    },
-    # veo_3_1_t2v (横竖屏)
-    "veo_3_1_t2v_portrait": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_portrait",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": False,
-        "use_v2_model_config": True,
-    },
-    "veo_3_1_t2v_landscape": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": False,
-        "use_v2_model_config": True,
-    },
-    # veo_3_1_t2v_lite（横竖屏）
-    "veo_3_1_t2v_lite_portrait": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_lite",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": False,
-        "use_v2_model_config": True,
-        "allow_tier_upgrade": False,
-    },
-    "veo_3_1_t2v_lite_landscape": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_lite",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": False,
-        "use_v2_model_config": True,
-        "allow_tier_upgrade": False,
-    },
-    # ========== 首尾帧模型 (I2V - Image to Video) ==========
-    # 支持1-2张图片：1张作为首帧，2张作为首尾帧
-    # veo_3_1_i2v_s_fast_fl (需要新增横竖屏)
-    "veo_3_1_i2v_s_fast_portrait_fl": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s_fast_portrait_fl",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-    },
-    "veo_3_1_i2v_s_fast_fl": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s_fast_fl",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-    },
-    # veo_3_1_i2v_s_fast_ultra (横竖屏)
-    "veo_3_1_i2v_s_fast_portrait_ultra_fl": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s_fast_portrait_ultra_fl",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-    },
-    "veo_3_1_i2v_s_fast_ultra_fl": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s_fast_ultra_fl",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-    },
-    # veo_3_1_i2v_s_fast_ultra_relaxed (需要新增横竖屏)
-    "veo_3_1_i2v_s_fast_portrait_ultra_relaxed": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s_fast_portrait_ultra_relaxed",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-    },
-    "veo_3_1_i2v_s_fast_ultra_relaxed": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s_fast_ultra_relaxed",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-    },
-    # veo_3_1_i2v_s (需要新增横竖屏)
-    "veo_3_1_i2v_s_portrait": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-    },
-    "veo_3_1_i2v_s_landscape": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-    },
-    # veo_3_1_i2v_lite（横竖屏，仅首帧）
-    "veo_3_1_i2v_lite_portrait": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_lite",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 1,
-        "use_v2_model_config": True,
-        "allow_tier_upgrade": False,
-    },
-    "veo_3_1_i2v_lite_landscape": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_lite",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 1,
-        "use_v2_model_config": True,
-        "allow_tier_upgrade": False,
-    },
-    # veo_3_1_interpolation_lite（横竖屏，首尾帧）
-    "veo_3_1_interpolation_lite_portrait": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_interpolation_lite",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 2,
-        "max_images": 2,
-        "use_v2_model_config": True,
-        "allow_tier_upgrade": False,
-    },
-    "veo_3_1_interpolation_lite_landscape": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_interpolation_lite",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 2,
-        "max_images": 2,
-        "use_v2_model_config": True,
-        "allow_tier_upgrade": False,
-    },
-    # ========== 多图生成 (R2V - Reference Images to Video) ==========
-    # 当前上游协议最多支持 3 张参考图
-    # veo_3_1_r2v_fast (横竖屏)
-    "veo_3_1_r2v_fast_portrait": {
-        "type": "video",
-        "video_type": "r2v",
-        "model_key": "veo_3_1_r2v_fast_portrait",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-    },
-    "veo_3_1_r2v_fast": {
-        "type": "video",
-        "video_type": "r2v",
-        "model_key": "veo_3_1_r2v_fast_landscape",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-    },
-    # veo_3_1_r2v_fast_ultra (横竖屏)
-    "veo_3_1_r2v_fast_portrait_ultra": {
-        "type": "video",
-        "video_type": "r2v",
-        "model_key": "veo_3_1_r2v_fast_portrait_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-    },
-    "veo_3_1_r2v_fast_ultra": {
-        "type": "video",
-        "video_type": "r2v",
-        "model_key": "veo_3_1_r2v_fast_landscape_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-    },
-    # veo_3_1_r2v_fast_ultra_relaxed (横竖屏)
-    "veo_3_1_r2v_fast_portrait_ultra_relaxed": {
-        "type": "video",
-        "video_type": "r2v",
-        "model_key": "veo_3_1_r2v_fast_portrait_ultra_relaxed",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-    },
-    "veo_3_1_r2v_fast_ultra_relaxed": {
-        "type": "video",
-        "video_type": "r2v",
-        "model_key": "veo_3_1_r2v_fast_landscape_ultra_relaxed",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-    },
-    # ========== 视频放大 (Video Upsampler) ==========
-    # 仅 3.1 支持，需要先生成视频后再放大，可能需要 30 分钟
-    # T2V 4K 放大版
-    "veo_3_1_t2v_fast_portrait_4k": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_portrait",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": False,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_4K",
-            "model_key": "veo_3_1_upsampler_4k",
-        },
-    },
-    "veo_3_1_t2v_fast_4k": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": False,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_4K",
-            "model_key": "veo_3_1_upsampler_4k",
-        },
-    },
-    "veo_3_1_t2v_fast_portrait_ultra_4k": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_portrait_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": False,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_4K",
-            "model_key": "veo_3_1_upsampler_4k",
-        },
-    },
-    "veo_3_1_t2v_fast_ultra_4k": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": False,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_4K",
-            "model_key": "veo_3_1_upsampler_4k",
-        },
-    },
-    # T2V 1080P 放大版
-    "veo_3_1_t2v_fast_portrait_1080p": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_portrait",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": False,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_1080P",
-            "model_key": "veo_3_1_upsampler_1080p",
-        },
-    },
-    "veo_3_1_t2v_fast_1080p": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": False,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_1080P",
-            "model_key": "veo_3_1_upsampler_1080p",
-        },
-    },
-    "veo_3_1_t2v_fast_portrait_ultra_1080p": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_portrait_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": False,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_1080P",
-            "model_key": "veo_3_1_upsampler_1080p",
-        },
-    },
-    "veo_3_1_t2v_fast_ultra_1080p": {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": "veo_3_1_t2v_fast_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": False,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_1080P",
-            "model_key": "veo_3_1_upsampler_1080p",
-        },
-    },
-    # I2V 4K 放大版
-    "veo_3_1_i2v_s_fast_portrait_ultra_fl_4k": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s_fast_portrait_ultra_fl",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_4K",
-            "model_key": "veo_3_1_upsampler_4k",
-        },
-    },
-    "veo_3_1_i2v_s_fast_ultra_fl_4k": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s_fast_ultra_fl",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_4K",
-            "model_key": "veo_3_1_upsampler_4k",
-        },
-    },
-    # I2V 1080P 放大版
-    "veo_3_1_i2v_s_fast_portrait_ultra_fl_1080p": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s_fast_portrait_ultra_fl",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_1080P",
-            "model_key": "veo_3_1_upsampler_1080p",
-        },
-    },
-    "veo_3_1_i2v_s_fast_ultra_fl_1080p": {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": "veo_3_1_i2v_s_fast_ultra_fl",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 1,
-        "max_images": 2,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_1080P",
-            "model_key": "veo_3_1_upsampler_1080p",
-        },
-    },
-    # R2V 4K 放大版
-    "veo_3_1_r2v_fast_portrait_ultra_4k": {
-        "type": "video",
-        "video_type": "r2v",
-        "model_key": "veo_3_1_r2v_fast_portrait_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_4K",
-            "model_key": "veo_3_1_upsampler_4k",
-        },
-    },
-    "veo_3_1_r2v_fast_ultra_4k": {
-        "type": "video",
-        "video_type": "r2v",
-        "model_key": "veo_3_1_r2v_fast_landscape_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_4K",
-            "model_key": "veo_3_1_upsampler_4k",
-        },
-    },
-    # R2V 1080P 放大版
-    "veo_3_1_r2v_fast_portrait_ultra_1080p": {
-        "type": "video",
-        "video_type": "r2v",
-        "model_key": "veo_3_1_r2v_fast_portrait_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_1080P",
-            "model_key": "veo_3_1_upsampler_1080p",
-        },
-    },
-    "veo_3_1_r2v_fast_ultra_1080p": {
-        "type": "video",
-        "video_type": "r2v",
-        "model_key": "veo_3_1_r2v_fast_landscape_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-        "upsample": {
-            "resolution": "VIDEO_RESOLUTION_1080P",
-            "model_key": "veo_3_1_upsampler_1080p",
-        },
-    },
-    # ========== 视频续写 (Extend - Video Continuation) ==========
-    # 基于已生成的视频续写7秒，最多续写20次（最长148秒）
-    # 需要提供源视频的 mediaGenerationId
-    # VEO 3.1 Extend (横竖屏)
-    "veo_3_1_extend_portrait": {
-        "type": "video",
-        "video_type": "extend",
-        "model_key": "veo_3_1_extend_fast_portrait_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": False,
-        "requires_video_id": True,
-    },
-    "veo_3_1_extend": {
-        "type": "video",
-        "video_type": "extend",
-        "model_key": "veo_3_1_extend_fast_ultra",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": False,
-        "requires_video_id": True,
-    },
-    # ========== Gemini Omni Flash ==========
-    # 2026-11-08 实测上游真实请求：
-    # - 纯文本 -> YhhmEf, videoModelKey=macaron_cookie_t2v_8s
-    # - 参考图 -> MZZa6b, videoModelKey=macaron_cookie_r2v_8s
-    # - 上一代 Omni 1.1 (abra) 上游已标记 "Leaving Dec 5"，2026-12-05 下线
-    "omni": {
-        "type": "video",
-        "video_type": "omni",
-        "model_key": "macaron_cookie_t2v_8s",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_LANDSCAPE",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-        "use_v2_model_config": True,
-        "allow_tier_upgrade": False,
-        "reference_model_key": "macaron_cookie_r2v_8s",
-        "reference_duration": 8,
-        "reference_model_display_name": "Omni 1.2 Flash",
-    },
-    "omni_portrait": {
-        "type": "video",
-        "video_type": "omni",
-        "model_key": "macaron_cookie_t2v_8s",
-        "aspect_ratio": "VIDEO_ASPECT_RATIO_PORTRAIT",
-        "supports_images": True,
-        "min_images": 0,
-        "max_images": 3,
-        "use_v2_model_config": True,
-        "allow_tier_upgrade": False,
-        "reference_model_key": "macaron_cookie_r2v_8s",
-        "reference_duration": 8,
-        "reference_model_display_name": "Omni 1.2 Flash",
-    },
-}
-
-
-def _make_t2v_config(
-    model_key: str,
-    aspect_ratio: str,
-    *,
-    use_v2_model_config: bool = False,
-    allow_tier_upgrade: bool = True,
-    upsample: Optional[Dict[str, str]] = None,
-) -> Dict[str, Any]:
-    cfg: Dict[str, Any] = {
-        "type": "video",
-        "video_type": "t2v",
-        "model_key": model_key,
-        "aspect_ratio": aspect_ratio,
-        "supports_images": False,
-    }
-    if use_v2_model_config:
-        cfg["use_v2_model_config"] = True
-    if not allow_tier_upgrade:
-        cfg["allow_tier_upgrade"] = False
-    if upsample:
-        cfg["upsample"] = upsample
-    return cfg
-
-
-def _make_i2v_config(
-    model_key: str,
-    aspect_ratio: str,
-    *,
-    min_images: int = 1,
-    max_images: int = 2,
-    use_v2_model_config: bool = False,
-    allow_tier_upgrade: bool = True,
-    upsample: Optional[Dict[str, str]] = None,
-) -> Dict[str, Any]:
-    cfg: Dict[str, Any] = {
-        "type": "video",
-        "video_type": "i2v",
-        "model_key": model_key,
-        "aspect_ratio": aspect_ratio,
-        "supports_images": True,
-        "min_images": min_images,
-        "max_images": max_images,
-    }
-    if use_v2_model_config:
-        cfg["use_v2_model_config"] = True
-    if not allow_tier_upgrade:
-        cfg["allow_tier_upgrade"] = False
-    if upsample:
-        cfg["upsample"] = upsample
-    return cfg
-
-
-def _apply_veo_3_1_model_updates():
-    """Keep the public aliases aligned with the current Veo 3.1 model families."""
-    landscape = "VIDEO_ASPECT_RATIO_LANDSCAPE"
-    portrait = "VIDEO_ASPECT_RATIO_PORTRAIT"
-
-    def add_alias(alias: str, target: str):
-        MODEL_CONFIG[alias] = dict(MODEL_CONFIG[target])
-
-    def add_default_duration_aliases(
-        base_alias: str,
-        landscape_target: str,
-        portrait_target: str,
-        *,
-        fl_suffix: bool = False,
-    ):
-        if fl_suffix:
-            add_alias(f"{base_alias}_8s_fl", landscape_target)
-            add_alias(f"{base_alias}_portrait_8s_fl", portrait_target)
-            add_alias(f"{base_alias}_landscape_8s_fl", landscape_target)
-            return
-
-        add_alias(f"{base_alias}_8s", landscape_target)
-        add_alias(f"{base_alias}_portrait_8s", portrait_target)
-        add_alias(f"{base_alias}_landscape_8s", landscape_target)
-
-    def add_default_duration_upsample_aliases(
-        base_alias: str,
-        resolution_name: str,
-        landscape_target: str,
-        portrait_target: str,
-    ):
-        add_alias(f"{base_alias}_8s_{resolution_name}", landscape_target)
-        add_alias(f"{base_alias}_portrait_8s_{resolution_name}", portrait_target)
-        add_alias(f"{base_alias}_landscape_8s_{resolution_name}", landscape_target)
-
-    # Non-fast/non-lite Veo 3.1 aliases must call Quality upstream keys.
-    MODEL_CONFIG["veo_3_1_t2v_landscape"].update({"model_key": "veo_3_1_t2v"})
-    MODEL_CONFIG["veo_3_1_t2v_portrait"].update({"model_key": "veo_3_1_t2v_portrait"})
-    MODEL_CONFIG["veo_3_1_i2v_s_landscape"].update({"model_key": "veo_3_1_i2v_s_fl"})
-    MODEL_CONFIG["veo_3_1_i2v_s_portrait"].update(
-        {"model_key": "veo_3_1_i2v_s_portrait_fl"}
-    )
-    MODEL_CONFIG["veo_3_1_extend"].update({"model_key": "veo_3_1_extend_landscape"})
-    MODEL_CONFIG["veo_3_1_extend_portrait"].update(
-        {"model_key": "veo_3_1_extend_portrait"}
-    )
-
-    for seconds in (4, 6):
-        suffix = f"{seconds}s"
-
-        # T2V duration variants.
-        MODEL_CONFIG[f"veo_3_1_t2v_fast_{suffix}"] = _make_t2v_config(
-            f"veo_3_1_t2v_fast_{suffix}", landscape
-        )
-        MODEL_CONFIG[f"veo_3_1_t2v_fast_portrait_{suffix}"] = _make_t2v_config(
-            f"veo_3_1_t2v_fast_{suffix}", portrait
-        )
-        MODEL_CONFIG[f"veo_3_1_t2v_lite_{suffix}_landscape"] = _make_t2v_config(
-            f"veo_3_1_t2v_lite_{suffix}",
-            landscape,
-            use_v2_model_config=True,
-            allow_tier_upgrade=False,
-        )
-        MODEL_CONFIG[f"veo_3_1_t2v_lite_{suffix}_portrait"] = _make_t2v_config(
-            f"veo_3_1_t2v_lite_{suffix}",
-            portrait,
-            use_v2_model_config=True,
-            allow_tier_upgrade=False,
-        )
-        MODEL_CONFIG[f"veo_3_1_t2v_{suffix}"] = _make_t2v_config(
-            f"veo_3_1_t2v_quality_{suffix}", landscape
-        )
-        MODEL_CONFIG[f"veo_3_1_t2v_portrait_{suffix}"] = _make_t2v_config(
-            f"veo_3_1_t2v_quality_{suffix}", portrait
-        )
-
-        # I2V duration variants. FL keys are used for 2 images; the single-image path strips "_fl".
-        MODEL_CONFIG[f"veo_3_1_i2v_s_fast_{suffix}_fl"] = _make_i2v_config(
-            f"veo_3_1_i2v_s_fast_{suffix}_fl", landscape
-        )
-        MODEL_CONFIG[f"veo_3_1_i2v_s_fast_portrait_{suffix}_fl"] = _make_i2v_config(
-            f"veo_3_1_i2v_s_fast_{suffix}_fl", portrait
-        )
-        MODEL_CONFIG[f"veo_3_1_i2v_lite_{suffix}_landscape"] = _make_i2v_config(
-            f"veo_3_1_i2v_s_lite_{suffix}",
-            landscape,
-            min_images=1,
-            max_images=1,
-            use_v2_model_config=True,
-            allow_tier_upgrade=False,
-        )
-        MODEL_CONFIG[f"veo_3_1_i2v_lite_{suffix}_portrait"] = _make_i2v_config(
-            f"veo_3_1_i2v_s_lite_{suffix}",
-            portrait,
-            min_images=1,
-            max_images=1,
-            use_v2_model_config=True,
-            allow_tier_upgrade=False,
-        )
-        MODEL_CONFIG[f"veo_3_1_interpolation_lite_{suffix}_landscape"] = (
-            _make_i2v_config(
-            f"veo_3_1_i2v_s_lite_{suffix}_fl",
-            landscape,
-            min_images=2,
-            max_images=2,
-            use_v2_model_config=True,
-            allow_tier_upgrade=False,
-        )
-        )
-        MODEL_CONFIG[f"veo_3_1_interpolation_lite_{suffix}_portrait"] = (
-            _make_i2v_config(
-            f"veo_3_1_i2v_s_lite_{suffix}_fl",
-            portrait,
-            min_images=2,
-            max_images=2,
-            use_v2_model_config=True,
-            allow_tier_upgrade=False,
-        )
-        )
-        MODEL_CONFIG[f"veo_3_1_i2v_s_{suffix}"] = _make_i2v_config(
-            f"veo_3_1_i2v_s_quality_{suffix}_fl", landscape
-        )
-        MODEL_CONFIG[f"veo_3_1_i2v_s_portrait_{suffix}"] = _make_i2v_config(
-            f"veo_3_1_i2v_s_quality_{suffix}_fl", portrait
-        )
-
-        for resolution_name, resolution, upsampler_model_key in (
-            ("4k", "VIDEO_RESOLUTION_4K", "veo_3_1_upsampler_4k"),
-            ("1080p", "VIDEO_RESOLUTION_1080P", "veo_3_1_upsampler_1080p"),
-        ):
-            upsample = {"resolution": resolution, "model_key": upsampler_model_key}
-            MODEL_CONFIG[f"veo_3_1_t2v_{suffix}_{resolution_name}"] = _make_t2v_config(
-                f"veo_3_1_t2v_quality_{suffix}", landscape, upsample=upsample
-            )
-            MODEL_CONFIG[f"veo_3_1_t2v_portrait_{suffix}_{resolution_name}"] = (
-                _make_t2v_config(
-                f"veo_3_1_t2v_quality_{suffix}", portrait, upsample=upsample
-            )
-            )
-            MODEL_CONFIG[f"veo_3_1_i2v_s_{suffix}_{resolution_name}"] = (
-                _make_i2v_config(
-                f"veo_3_1_i2v_s_quality_{suffix}_fl", landscape, upsample=upsample
-            )
-            )
-            MODEL_CONFIG[f"veo_3_1_i2v_s_portrait_{suffix}_{resolution_name}"] = (
-                _make_i2v_config(
-                f"veo_3_1_i2v_s_quality_{suffix}_fl", portrait, upsample=upsample
-            )
-            )
-
-    for resolution_name, resolution, upsampler_model_key in (
-        ("4k", "VIDEO_RESOLUTION_4K", "veo_3_1_upsampler_4k"),
-        ("1080p", "VIDEO_RESOLUTION_1080P", "veo_3_1_upsampler_1080p"),
-    ):
-        upsample = {"resolution": resolution, "model_key": upsampler_model_key}
-        MODEL_CONFIG[f"veo_3_1_t2v_{resolution_name}"] = _make_t2v_config(
-            "veo_3_1_t2v", landscape, upsample=upsample
-        )
-        MODEL_CONFIG[f"veo_3_1_t2v_portrait_{resolution_name}"] = _make_t2v_config(
-            "veo_3_1_t2v_portrait", portrait, upsample=upsample
-        )
-        MODEL_CONFIG[f"veo_3_1_i2v_s_{resolution_name}"] = _make_i2v_config(
-            "veo_3_1_i2v_s_fl", landscape, upsample=upsample
-        )
-        MODEL_CONFIG[f"veo_3_1_i2v_s_portrait_{resolution_name}"] = _make_i2v_config(
-            "veo_3_1_i2v_s_portrait_fl", portrait, upsample=upsample
-        )
-
-    for seconds in (4, 6):
-        suffix = f"{seconds}s"
-
-        # Explicit landscape names for /v1/models; short landscape names remain compatible.
-        add_alias(f"veo_3_1_t2v_fast_landscape_{suffix}", f"veo_3_1_t2v_fast_{suffix}")
-        add_alias(f"veo_3_1_t2v_landscape_{suffix}", f"veo_3_1_t2v_{suffix}")
-        add_alias(
-            f"veo_3_1_i2v_s_fast_landscape_{suffix}_fl",
-            f"veo_3_1_i2v_s_fast_{suffix}_fl",
-        )
-        add_alias(f"veo_3_1_i2v_s_landscape_{suffix}", f"veo_3_1_i2v_s_{suffix}")
-
-        add_alias(
-            f"veo_3_1_t2v_lite_landscape_{suffix}",
-            f"veo_3_1_t2v_lite_{suffix}_landscape",
-        )
-        add_alias(
-            f"veo_3_1_t2v_lite_portrait_{suffix}", f"veo_3_1_t2v_lite_{suffix}_portrait"
-        )
-        add_alias(
-            f"veo_3_1_i2v_lite_landscape_{suffix}",
-            f"veo_3_1_i2v_lite_{suffix}_landscape",
-        )
-        add_alias(
-            f"veo_3_1_i2v_lite_portrait_{suffix}", f"veo_3_1_i2v_lite_{suffix}_portrait"
-        )
-        add_alias(
-            f"veo_3_1_interpolation_lite_landscape_{suffix}",
-            f"veo_3_1_interpolation_lite_{suffix}_landscape",
-        )
-        add_alias(
-            f"veo_3_1_interpolation_lite_portrait_{suffix}",
-            f"veo_3_1_interpolation_lite_{suffix}_portrait",
-        )
-
-        for resolution_name in ("4k", "1080p"):
-            add_alias(
-                f"veo_3_1_t2v_landscape_{suffix}_{resolution_name}",
-                f"veo_3_1_t2v_{suffix}_{resolution_name}",
-            )
-            add_alias(
-                f"veo_3_1_i2v_s_landscape_{suffix}_{resolution_name}",
-                f"veo_3_1_i2v_s_{suffix}_{resolution_name}",
-            )
-
-    for resolution_name in ("4k", "1080p"):
-        add_alias(
-            f"veo_3_1_t2v_landscape_{resolution_name}", f"veo_3_1_t2v_{resolution_name}"
-        )
-        add_alias(
-            f"veo_3_1_i2v_s_landscape_{resolution_name}",
-            f"veo_3_1_i2v_s_{resolution_name}",
-        )
-
-    add_alias("veo_3_1_r2v_fast_landscape", "veo_3_1_r2v_fast")
-    add_alias("veo_3_1_r2v_fast_landscape_ultra", "veo_3_1_r2v_fast_ultra")
-    add_alias(
-        "veo_3_1_r2v_fast_landscape_ultra_relaxed", "veo_3_1_r2v_fast_ultra_relaxed"
-    )
-    add_alias("veo_3_1_r2v_fast_landscape_ultra_4k", "veo_3_1_r2v_fast_ultra_4k")
-    add_alias("veo_3_1_r2v_fast_landscape_ultra_1080p", "veo_3_1_r2v_fast_ultra_1080p")
-
-    add_default_duration_aliases(
-        "veo_3_1_t2v_fast",
-        "veo_3_1_t2v_fast_landscape",
-        "veo_3_1_t2v_fast_portrait",
-    )
-    add_default_duration_aliases(
-        "veo_3_1_t2v",
-        "veo_3_1_t2v_landscape",
-        "veo_3_1_t2v_portrait",
-    )
-    add_default_duration_aliases(
-        "veo_3_1_i2v_s_fast",
-        "veo_3_1_i2v_s_fast_fl",
-        "veo_3_1_i2v_s_fast_portrait_fl",
-        fl_suffix=True,
-    )
-    add_default_duration_aliases(
-        "veo_3_1_i2v_s",
-        "veo_3_1_i2v_s_landscape",
-        "veo_3_1_i2v_s_portrait",
-    )
-    add_default_duration_aliases(
-        "veo_3_1_r2v_fast",
-        "veo_3_1_r2v_fast",
-        "veo_3_1_r2v_fast_portrait",
-    )
-    add_alias("veo_3_1_r2v_fast_ultra_8s", "veo_3_1_r2v_fast_ultra")
-    add_alias("veo_3_1_r2v_fast_portrait_ultra_8s", "veo_3_1_r2v_fast_portrait_ultra")
-    add_alias("veo_3_1_r2v_fast_landscape_ultra_8s", "veo_3_1_r2v_fast_ultra")
-    add_alias(
-        "veo_3_1_r2v_fast_ultra_relaxed_8s",
-        "veo_3_1_r2v_fast_ultra_relaxed",
-    )
-    add_alias(
-        "veo_3_1_r2v_fast_portrait_ultra_relaxed_8s",
-        "veo_3_1_r2v_fast_portrait_ultra_relaxed",
-    )
-    add_alias(
-        "veo_3_1_r2v_fast_landscape_ultra_relaxed_8s",
-        "veo_3_1_r2v_fast_ultra_relaxed",
-    )
-
-    add_alias("veo_3_1_t2v_lite_8s_landscape", "veo_3_1_t2v_lite_landscape")
-    add_alias("veo_3_1_t2v_lite_8s_portrait", "veo_3_1_t2v_lite_portrait")
-    add_alias("veo_3_1_t2v_lite_landscape_8s", "veo_3_1_t2v_lite_landscape")
-    add_alias("veo_3_1_t2v_lite_portrait_8s", "veo_3_1_t2v_lite_portrait")
-    add_alias("veo_3_1_i2v_lite_8s_landscape", "veo_3_1_i2v_lite_landscape")
-    add_alias("veo_3_1_i2v_lite_8s_portrait", "veo_3_1_i2v_lite_portrait")
-    add_alias("veo_3_1_i2v_lite_landscape_8s", "veo_3_1_i2v_lite_landscape")
-    add_alias("veo_3_1_i2v_lite_portrait_8s", "veo_3_1_i2v_lite_portrait")
-    add_alias(
-        "veo_3_1_interpolation_lite_8s_landscape",
-        "veo_3_1_interpolation_lite_landscape",
-    )
-    add_alias(
-        "veo_3_1_interpolation_lite_8s_portrait",
-        "veo_3_1_interpolation_lite_portrait",
-    )
-    add_alias(
-        "veo_3_1_interpolation_lite_landscape_8s",
-        "veo_3_1_interpolation_lite_landscape",
-    )
-    add_alias(
-        "veo_3_1_interpolation_lite_portrait_8s",
-        "veo_3_1_interpolation_lite_portrait",
-    )
-
-    for resolution_name in ("4k", "1080p"):
-        add_default_duration_upsample_aliases(
-            "veo_3_1_t2v",
-            resolution_name,
-            f"veo_3_1_t2v_{resolution_name}",
-            f"veo_3_1_t2v_portrait_{resolution_name}",
-        )
-        add_default_duration_upsample_aliases(
-            "veo_3_1_i2v_s",
-            resolution_name,
-            f"veo_3_1_i2v_s_{resolution_name}",
-            f"veo_3_1_i2v_s_portrait_{resolution_name}",
-        )
-
-
-_apply_veo_3_1_model_updates()
-
-
-def _apply_current_flow_model_catalog():
-    """Expose the current Flow model families while retaining hidden legacy aliases."""
-    landscape = "VIDEO_ASPECT_RATIO_LANDSCAPE"
-    portrait = "VIDEO_ASPECT_RATIO_PORTRAIT"
-
-    for config_entry in MODEL_CONFIG.values():
-        config_entry["listed"] = False
-
-    def register(model_id: str, config_entry: Dict[str, Any], display_name: str):
-        config_entry = dict(config_entry)
-        config_entry["listed"] = True
-        config_entry["display_name"] = display_name
-        MODEL_CONFIG[model_id] = config_entry
-
-    image_variants = [
-        (model_id, dict(entry)) for model_id, entry in MODEL_CONFIG.items()
-        if entry.get("type") == "image"
-        and model_id.startswith("gemini-3.1-flash-image-")
-        and entry.get("model_name") == "BELUGA"
-    ]
-    for model_id, entry in image_variants:
-        nb3_entry = dict(entry)
-        nb3_entry["model_name"] = "BELUGA_THINKING_MED"
-        nb3_entry["thinking_level"] = "medium"
-        if nb3_entry.get("upsample") == "UPSAMPLE_IMAGE_RESOLUTION_2K":
-            nb3_entry.pop("upsample", None)
-            nb3_entry["image_resolution"] = "2k"
-        else:
-            nb3_entry["image_resolution"] = "1k"
-        register(
-            model_id.replace("gemini-3.1-flash-image-", "nano-banana-3-", 1),
-            nb3_entry,
-            "Nano Banana 3",
-        )
-
-    extra_image_aspects = (
-        ("three-two", "IMAGE_ASPECT_RATIO_LANDSCAPE_THREE_TWO"),
-        ("two-three", "IMAGE_ASPECT_RATIO_PORTRAIT_TWO_THREE"),
-        ("five-four", "IMAGE_ASPECT_RATIO_LANDSCAPE_FIVE_FOUR"),
-        ("four-five", "IMAGE_ASPECT_RATIO_PORTRAIT_FOUR_FIVE"),
-        ("ultrawide", "IMAGE_ASPECT_RATIO_ULTRAWIDE"),
-        ("four-one", "IMAGE_ASPECT_RATIO_LANDSCAPE_FOUR_ONE"),
-        ("one-four", "IMAGE_ASPECT_RATIO_PORTRAIT_ONE_FOUR"),
-        ("eight-one", "IMAGE_ASPECT_RATIO_LANDSCAPE_EIGHT_ONE"),
-        ("one-eight", "IMAGE_ASPECT_RATIO_PORTRAIT_ONE_EIGHT"),
-    )
-    for aspect_slug, aspect_enum in extra_image_aspects:
-        for size_suffix, extra_cfg in (
-            ("", {"image_resolution": "1k"}),
-            ("-2k", {"image_resolution": "2k"}),
-            ("-4k", {"image_resolution": "1k", "upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K"}),
-        ):
-            MODEL_CONFIG[f"nano-banana-3-{aspect_slug}{size_suffix}"] = {
-                "type": "image",
-                "model_name": "BELUGA_THINKING_MED",
-                "aspect_ratio": aspect_enum,
-                "thinking_level": "medium",
-                "listed": False,
-                "display_name": "Nano Banana 3",
-                **extra_cfg,
-            }
-            MODEL_CONFIG[f"gemini-3.1-flash-image-{aspect_slug}{size_suffix}"] = {
-                "type": "image",
-                "model_name": "BELUGA",
-                "aspect_ratio": aspect_enum,
-                "listed": False,
-                "display_name": "Nano Banana 2.1",
-                **(
-                    {"upsample": "UPSAMPLE_IMAGE_RESOLUTION_4K"}
-                    if size_suffix == "-4k"
-                    else (
-                        {"upsample": "UPSAMPLE_IMAGE_RESOLUTION_2K"}
-                        if size_suffix == "-2k"
-                        else {}
-                    )
-                ),
-            }
-
-    for model_id, entry in image_variants:
-        entry["model_name"] = "BELUGA"
-        register(model_id, entry, "Nano Banana 2.1")
-        lite_entry = dict(entry)
-        lite_entry["model_name"] = "HARBOR_SEAL"
-        register(
-            model_id.replace("gemini-3.1-flash-image-", "gemini-3.1-flash-lite-image-", 1),
-            lite_entry,
-            "Nano Banana 2 Lite",
-        )
-
-    def t2v(model_key: str, aspect_ratio: str) -> Dict[str, Any]:
-        return _make_t2v_config(
-            model_key,
-            aspect_ratio,
-            use_v2_model_config=True,
-            allow_tier_upgrade=False,
-        )
-
-    def i2v(model_key: str, aspect_ratio: str, max_images: int = 2) -> Dict[str, Any]:
-        return _make_i2v_config(
-            model_key,
-            aspect_ratio,
-            min_images=1,
-            max_images=max_images,
-            use_v2_model_config=True,
-            allow_tier_upgrade=False,
-        )
-
-    def r2v(model_key: str, aspect_ratio: str) -> Dict[str, Any]:
-        return {
-            "type": "video",
-            "video_type": "r2v",
-            "model_key": model_key,
-            "aspect_ratio": aspect_ratio,
-            "supports_images": True,
-            "min_images": 1,
-            "max_images": 3,
-            "use_v2_model_config": True,
-            "allow_tier_upgrade": False,
-        }
-
-    def extend(model_key: str, aspect_ratio: str) -> Dict[str, Any]:
-        return {
-            "type": "video",
-            "video_type": "extend",
-            "model_key": model_key,
-            "aspect_ratio": aspect_ratio,
-            "supports_images": False,
-            "use_v2_model_config": True,
-            "allow_tier_upgrade": False,
-        }
-
-    # Veo 3.1 Lite. 实测 2026-09：Pro 账号对 lite 全系（含 *_low_priority 变体）
-    # 均返回 MODEL_ACCESS_DENIED，veo 系需更高级别订阅；key 保持上游默认值。
-    for seconds, key in (
-        (4, "veo_3_1_t2v_lite_4s"),
-        (6, "veo_3_1_t2v_lite_6s"),
-        (8, "veo_3_1_t2v_lite"),
-    ):
-        for orientation, ratio in (("landscape", landscape), ("portrait", portrait)):
-            register(
-                f"veo-3.1-lite-{seconds}s-{orientation}",
-                t2v(key, ratio),
-                f"Veo 3.1 - Lite · {seconds}s · {orientation}",
-            )
-
-    # Veo 3.1 Fast. Current 4s/6s consumer access uses relaxed usage keys.
-    for seconds, landscape_key, portrait_key in (
-        (4, "veo_3_1_t2v_fast_4s_relaxed", "veo_3_1_t2v_fast_4s_relaxed"),
-        (6, "veo_3_1_t2v_fast_6s_relaxed", "veo_3_1_t2v_fast_6s_relaxed"),
-        (8, "veo_3_1_t2v_fast", "veo_3_1_t2v_fast_portrait"),
-    ):
-        register(
-            f"veo-3.1-fast-{seconds}s-landscape",
-            t2v(landscape_key, landscape),
-            f"Veo 3.1 - Fast · {seconds}s · landscape",
-        )
-        register(
-            f"veo-3.1-fast-{seconds}s-portrait",
-            t2v(portrait_key, portrait),
-            f"Veo 3.1 - Fast · {seconds}s · portrait",
-        )
-
-    # Veo 3.1 Quality.
-    for seconds, landscape_key, portrait_key in (
-        (4, "veo_3_1_t2v_quality_4s", "veo_3_1_t2v_quality_4s"),
-        (6, "veo_3_1_t2v_quality_6s", "veo_3_1_t2v_quality_6s"),
-        (8, "veo_3_1_t2v", "veo_3_1_t2v_portrait"),
-    ):
-        register(
-            f"veo-3.1-quality-{seconds}s-landscape",
-            t2v(landscape_key, landscape),
-            f"Veo 3.1 - Quality · {seconds}s · landscape",
-        )
-        register(
-            f"veo-3.1-quality-{seconds}s-portrait",
-            t2v(portrait_key, portrait),
-            f"Veo 3.1 - Quality · {seconds}s · portrait",
-        )
-
-    # Omni 1.1 Flash (upstream family key: abra). This is verified by a live
-    # generation using abra_t2v_4s. Upstream marks this family "Leaving Dec 5"
-    # (removed on 2026-12-05); kept until then for existing callers.
-    for seconds in (4, 6, 8, 10):
-        for orientation, ratio in (("landscape", landscape), ("portrait", portrait)):
-            register(
-                f"omni-1.1-flash-{seconds}s-{orientation}",
-                {
-                    "type": "video",
-                    "video_type": "omni",
-                    "model_key": f"abra_t2v_{seconds}s",
-                    "reference_model_key": f"abra_r2v_{seconds}s",
-                    "reference_duration": seconds,
-                    "aspect_ratio": ratio,
-                    "supports_images": True,
-                    "min_images": 0,
-                    "max_images": 3,
-                    "use_v2_model_config": True,
-                    "allow_tier_upgrade": False,
-                },
-                f"Omni 1.1 Flash · {seconds}s · {orientation}",
-            )
-
-    # Omni 1.2 Flash (upstream family key: macaron_cookie). Verified by a live
-    # generation captured on 2026-11-08: YhhmEf with videoModelKey
-    # macaron_cookie_t2v_8s. Both orientations support 3s-15s; 11s-15s require
-    # a Google AI Plus, Pro, or Ultra subscription.
-    for seconds in range(3, 16):
-        for orientation, ratio in (("landscape", landscape), ("portrait", portrait)):
-            register(
-                f"omni-1.2-flash-{seconds}s-{orientation}",
-                {
-                    "type": "video",
-                    "video_type": "omni",
-                    "model_key": f"macaron_cookie_t2v_{seconds}s",
-                    "reference_model_key": f"macaron_cookie_r2v_{seconds}s",
-                    "reference_duration": seconds,
-                    "aspect_ratio": ratio,
-                    "supports_images": True,
-                    "min_images": 0,
-                    "max_images": 3,
-                    "use_v2_model_config": True,
-                    "allow_tier_upgrade": False,
-                },
-                f"Omni 1.2 Flash · {seconds}s · {orientation}",
-            )
-    # Current image-to-video and reference-video variants.
-    for seconds, lite_key, fast_key, quality_key in (
-        (
-            4,
-            "veo_3_1_i2v_s_lite_4s_fl",
-            "veo_3_1_i2v_s_fast_4s_fl_relaxed",
-            "veo_3_1_i2v_s_quality_4s_fl",
-        ),
-        (
-            6,
-            "veo_3_1_i2v_s_lite_6s_fl",
-            "veo_3_1_i2v_s_fast_6s_fl_relaxed",
-            "veo_3_1_i2v_s_quality_6s_fl",
-        ),
-    ):
-        for family, key in (
-            ("lite", lite_key),
-            ("fast", fast_key),
-            ("quality", quality_key),
-        ):
-            for orientation, ratio in (
-                ("landscape", landscape),
-                ("portrait", portrait),
-            ):
-                register(
-                    f"veo-3.1-{family}-i2v-{seconds}s-{orientation}",
-                    i2v(key, ratio),
-                    f"Veo 3.1 - {family.title()} I2V · {seconds}s · {orientation}",
-                )
-
-    for orientation, ratio, fast_key in (
-        ("landscape", landscape, "veo_3_1_r2v_fast_landscape"),
-        ("portrait", portrait, "veo_3_1_r2v_fast_portrait"),
-    ):
-        register(
-            f"veo-3.1-fast-r2v-8s-{orientation}",
-            r2v(fast_key, ratio),
-            f"Veo 3.1 - Fast R2V · 8s · {orientation}",
-        )
-        register(
-            f"veo-3.1-lite-r2v-8s-{orientation}",
-            r2v("veo_3_1_r2v_lite", ratio),
-            f"Veo 3.1 - Lite R2V · 8s · {orientation}",
-        )
-
-    for orientation, ratio, fast_key, quality_key in (
-        (
-            "landscape",
-            landscape,
-            "veo_3_1_extend_fast_landscape_ultra_relaxed",
-            "veo_3_1_extend_landscape",
-        ),
-        (
-            "portrait",
-            portrait,
-            "veo_3_1_extend_fast_portrait_ultra_relaxed",
-            "veo_3_1_extend_portrait",
-        ),
-    ):
-        register(
-            f"veo-3.1-fast-extend-8s-{orientation}",
-            extend(fast_key, ratio),
-            f"Veo 3.1 - Fast Extend · {orientation}",
-        )
-        register(
-            f"veo-3.1-quality-extend-8s-{orientation}",
-            extend(quality_key, ratio),
-            f"Veo 3.1 - Quality Extend · {orientation}",
-        )
-        register(
-            f"veo-3.1-lite-extend-8s-{orientation}",
-            extend("veo_3_1_extension_lite", ratio),
-            f"Veo 3.1 - Lite Extend · {orientation}",
-        )
-
-    register(
-        "veo-3.1-lite",
-        t2v("veo_3_1_t2v_lite", landscape),
-        "Veo 3.1 - Lite · 8s · landscape",
-    )
-    register(
-        "veo-3.1-fast",
-        t2v("veo_3_1_t2v_fast", landscape),
-        "Veo 3.1 - Fast · 8s · landscape",
-    )
-    register(
-        "veo-3.1-quality",
-        t2v("veo_3_1_t2v", landscape),
-        "Veo 3.1 - Quality · 8s · landscape",
-    )
-    register(
-        "omni-1.1-flash",
-        {
-            "type": "video",
-            "video_type": "omni",
-            "model_key": "abra_t2v_8s",
-            "reference_model_key": "abra_r2v_8s",
-            "reference_duration": 8,
-            "aspect_ratio": landscape,
-            "supports_images": True,
-            "min_images": 0,
-            "max_images": 3,
-            "use_v2_model_config": True,
-            "allow_tier_upgrade": False,
-        },
-        "Omni 1.1 Flash · 8s · landscape",
-    )
-    register(
-        "omni-1.2-flash",
-        {
-            "type": "video",
-            "video_type": "omni",
-            "model_key": "macaron_cookie_t2v_8s",
-            "reference_model_key": "macaron_cookie_r2v_8s",
-            "reference_duration": 8,
-            "aspect_ratio": landscape,
-            "supports_images": True,
-            "min_images": 0,
-            "max_images": 3,
-            "use_v2_model_config": True,
-            "allow_tier_upgrade": False,
-        },
-        "Omni 1.2 Flash · 8s · landscape",
-    )
-
-
-_apply_current_flow_model_catalog()
-
-
 def _known_video_model_keys() -> set[str]:
-    return {
-        cfg["model_key"]
-        for cfg in MODEL_CONFIG.values()
-        if cfg.get("type") == "video" and cfg.get("model_key")
-    }
+    return get_known_video_model_keys(MODEL_CONFIG)
+
+
+def _format_image_upsample_label(upsample_resolution: str) -> str:
+    normalized = str(upsample_resolution or "").strip().upper()
+    if "RESOLUTION_E" in normalized or "8K" in normalized:
+        return "8K"
+    if "4K" in normalized:
+        return "4K"
+    return "2K"
 
 
 def _resolve_tier_two_model_key(model_key: str) -> str:
@@ -1678,6 +258,7 @@ class GenerationHandler:
         stream: bool = False,
         base_url_override: Optional[str] = None,
         video_media_id: Optional[str] = None,
+        thinking_level: Optional[str] = None,
     ) -> AsyncGenerator:
         """统一生成入口
 
@@ -1686,6 +267,7 @@ class GenerationHandler:
             prompt: 提示词
             images: 图片列表 (bytes格式)
             stream: 是否流式输出
+            thinking_level: 可选的思考深度覆盖（minimal/low/medium/high）
         """
         start_time = time.time()
         token = None
@@ -1718,6 +300,22 @@ class GenerationHandler:
 
         model_config = MODEL_CONFIG[model]
         generation_type = model_config["type"]
+        resolved_thinking_level = normalize_thinking_level(thinking_level)
+
+        if generation_type == "image" and images:
+            max_images = model_config.get("max_images")
+            if max_images is not None and len(images) > max_images:
+                error_msg = (
+                    f"图片生成模型最多支持 {max_images} 张参考图，"
+                    f"当前提供了 {len(images)} 张"
+                )
+                debug_logger.log_error(f"[GENERATION] {error_msg}")
+                record_generation_result("image", "invalid", time.time() - start_time)
+                if stream:
+                    yield self._create_stream_chunk(f"错误: {error_msg}\n")
+                yield self._create_error_response(error_msg, status_code=400)
+                return
+
         video_type_for_op = model_config.get("video_type", "")
         request_operation = (
             "extend_video"
@@ -1732,6 +330,8 @@ class GenerationHandler:
             "prompt": prompt_for_log,
             "has_images": images is not None and len(images) > 0,
         }
+        if resolved_thinking_level:
+            request_payload["thinking_level"] = resolved_thinking_level
         debug_logger.log_info(
             f"[GENERATION] 开始生成 - 模型: {model}, 类型: {generation_type}, Prompt: {prompt[:50]}..."
         )
@@ -1930,6 +530,7 @@ class GenerationHandler:
                         response_state=response_state,
                         request_log_state=request_log_state,
                         pending_token_state=pending_token_state,
+                        thinking_level=resolved_thinking_level,
                     ):
                         yield chunk
                 else:  # video
@@ -2252,11 +853,30 @@ class GenerationHandler:
         response_state: Optional[Dict[str, Any]] = None,
         request_log_state: Optional[Dict[str, Any]] = None,
         pending_token_state: Optional[Dict[str, bool]] = None,
+        thinking_level: Optional[str] = None,
     ) -> AsyncGenerator:
         """处理图片生成 (同步返回)"""
 
         if response_state is None:
             response_state = self._create_response_state()
+
+        image_count = len(images) if images else 0
+        max_images = model_config.get("max_images")
+        if max_images is not None and image_count > max_images:
+            error_msg = (
+                f"图片生成模型最多支持 {max_images} 张参考图，"
+                f"当前提供了 {image_count} 张"
+            )
+            if stream:
+                yield self._create_stream_chunk(f"{error_msg}\n")
+            self._mark_generation_failed(generation_result, error_msg)
+            yield self._create_error_response(error_msg, status_code=400)
+            return
+
+        effective_thinking_level = (
+            normalize_thinking_level(thinking_level)
+            or model_config.get("thinking_level")
+        )
 
         image_trace: Optional[Dict[str, Any]] = None
         if isinstance(perf_trace, dict):
@@ -2355,7 +975,7 @@ class GenerationHandler:
                 progress_callback=_image_progress_callback,
                 google_cookies=getattr(token, "google_cookies", None),
                 image_resolution=model_config.get("image_resolution"),
-                thinking_level=model_config.get("thinking_level"),
+                thinking_level=effective_thinking_level,
             )
             if image_trace is not None:
                 image_trace["generate_api_ms"] = int(
@@ -2402,7 +1022,7 @@ class GenerationHandler:
             upsample_resolution = model_config.get("upsample")
             if upsample_resolution and media_id:
                 upsample_started_at = time.time()
-                resolution_name = "4K" if "4K" in upsample_resolution else "2K"
+                resolution_name = _format_image_upsample_label(upsample_resolution)
                 await self._update_request_log_progress(
                     request_log_state,
                     token_id=token.id,
@@ -2595,6 +1215,9 @@ class GenerationHandler:
                     }
 
             local_url = image_url
+            base_resolution_label = str(
+                model_config.get("image_resolution") or "1k"
+            ).upper()
             cache_started_at = time.time()
             if config.cache_enabled:
                 await self._update_request_log_progress(
@@ -2604,7 +1227,9 @@ class GenerationHandler:
                     progress=90,
                 )
                 if stream:
-                    yield self._create_stream_chunk("正在缓存 1K 图片文件...\n")
+                    yield self._create_stream_chunk(
+                        f"正在缓存 {base_resolution_label} 图片文件...\n"
+                    )
                 try:
                     cached_filename = await self.file_cache.download_and_cache(
                         image_url, "image"
@@ -2614,10 +1239,12 @@ class GenerationHandler:
                     )
                     if stream:
                         yield self._create_stream_chunk(
-                            "✅ 1K 图片缓存成功,准备返回缓存地址...\n"
+                            f"✅ {base_resolution_label} 图片缓存成功,准备返回缓存地址...\n"
                         )
                 except Exception as e:
-                    debug_logger.log_error(f"Failed to cache 1K image: {str(e)}")
+                    debug_logger.log_error(
+                        f"Failed to cache {base_resolution_label} image: {str(e)}"
+                    )
                     local_url = image_url
                     if stream:
                         cache_error = self._normalize_error_message(e, max_length=120)

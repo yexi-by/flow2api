@@ -116,7 +116,7 @@ class ImageModelCatalogTests(unittest.TestCase):
         }
         self.assertEqual(len(primary), 15)
         self.assertEqual(len(lite), 15)
-        self.assertEqual(len(nb3), 15)
+        self.assertEqual(len(nb3), 20)
         for name, entry in primary.items():
             counterpart = lite[name.replace(primary_prefix, lite_prefix, 1)]
             nb3_entry = nb3[name.replace(primary_prefix, nb3_prefix, 1)]
@@ -134,6 +134,15 @@ class ImageModelCatalogTests(unittest.TestCase):
             self.assertTrue(entry["listed"])
             self.assertTrue(counterpart["listed"])
             self.assertTrue(nb3_entry["listed"])
+        nb3_8k = {name: entry for name, entry in nb3.items() if name.endswith("-8k")}
+        self.assertEqual(len(nb3_8k), 5)
+        for entry in nb3_8k.values():
+            self.assertEqual(entry["model_name"], "BELUGA_THINKING_MED")
+            self.assertEqual(entry["image_resolution"], "1k")
+            self.assertEqual(entry["upsample"], "UPSAMPLE_IMAGE_RESOLUTION_E")
+            self.assertEqual(entry["thinking_level"], "medium")
+            self.assertEqual(entry["max_images"], 14)
+            self.assertTrue(entry["listed"])
         openai = {entry["id"] for entry in _get_openai_model_catalog()}
         gemini = _get_gemini_model_catalog()
         self.assertTrue(set(primary) | set(lite) | set(nb3) <= openai)
@@ -176,6 +185,22 @@ class ImageModelCatalogTests(unittest.TestCase):
             resolve_model_name("gemini-nano-banana-3", model_config=MODEL_CONFIG),
             "nano-banana-3-landscape",
         )
+        request_8k = types.SimpleNamespace(
+            generationConfig=types.SimpleNamespace(
+                aspectRatio="21:9",
+                imageSize="8K",
+            )
+        )
+        resolved_8k = resolve_model_name(
+            "nano-banana-3",
+            request=request_8k,
+            model_config=MODEL_CONFIG,
+        )
+        self.assertEqual(resolved_8k, "nano-banana-3-ultrawide-8k")
+        self.assertEqual(
+            MODEL_CONFIG[resolved_8k]["upsample"], "UPSAMPLE_IMAGE_RESOLUTION_E"
+        )
+        self.assertFalse(MODEL_CONFIG[resolved_8k]["listed"])
 
     def test_lite_base_alias_resolves_ratio_and_upsample(self):
         request = types.SimpleNamespace(

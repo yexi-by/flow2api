@@ -592,7 +592,137 @@ class TokenCookieRefreshTests(unittest.IsolatedAsyncioTestCase):
         ):
             config.captcha_method = "personal"
             self.assertFalse(await self.manager._refresh_at_inner(self.token_id))
+        latest = await self.db.get_token(self.token_id)
+        self.assertFalse(latest.is_active)
+        self.assertEqual(latest.ban_reason, TokenManager.AUTH_EXPIRED_BAN_REASON)
+        self.assertIsNotNone(latest.banned_at)
+
+    async def test_browser_not_ready_and_runtime_errors_never_disable_token(self):
+        """容器刚重启、标签页未预热或遇到非认证异常时，绝不能误禁用健康 Token。"""
+        self.flow._is_proxy_connection_error.return_value = False
+        self.flow._is_retryable_network_error.return_value = False
+        self.flow.FRONTEND_ACCESS_TOKEN = "flow-frontend-cookie"
+        await self.db.update_token(self.token_id, at="flow-frontend-cookie")
+
+        scenarios = [
+            (
+                "tab_unavailable_with_timeout",
+                TimeoutError("认证请求响应超时"),
+                {"success": False, "error": "Flow Cookie 验证失败: HTTP 503"},
+                RuntimeError("账号浏览器标签页不可用"),
+            ),
+            (
+                "tab_unavailable_even_when_protocol_and_rpc_return_401",
+                RuntimeError("Flow 登录认证失败：Google Cookie 已失效 (rpc=nzlxg, code=401)"),
+                {"success": False, "error": "Flow Cookie 已失效或不完整，页面已跳转到 Google 登录"},
+                RuntimeError("账号浏览器标签页不可用"),
+            ),
+            (
+                "cookie_binding_failed",
+                TimeoutError("connection timed out"),
+                {"success": False, "error": "Flow Cookie 验证失败: 未加载当前前端"},
+                RuntimeError("账号浏览器 Cookie 绑定失败"),
+            ),
+            (
+                "page_load_timeout",
+                RuntimeError("Flow frontend bootstrap failed: HTTP 502"),
+                {"success": False, "error": "Flow Cookie 验证失败: HTTP 502"},
+                TimeoutError("Flow Cookie 刷新页面加载超时"),
+            ),
+            (
+                "unexpected_runtime_error",
+                RuntimeError("database is locked"),
+                {"success": False, "error": "unexpected internal error"},
+                RuntimeError("browser worker busy"),
+            ),
+        ]
+        for name, at_err, login_resp, browser_err in scenarios:
+            with self.subTest(scenario=name):
+                await self.db.update_token(
+                    self.token_id, is_active=True, ban_reason=None, banned_at=None
+                )
+                self.flow.st_to_at.side_effect = at_err
+                self.login_mock.return_value = login_resp
+                pool = make_failing_personal_pool(browser_err)
+                with (
+                    patch("src.services.token_manager.config") as config,
+                    patch.object(
+                        PersonalService, "get_instance", AsyncMock(return_value=pool)
+                    ),
+                ):
+                    config.captcha_method = "personal"
+                    self.assertFalse(await self.manager._refresh_at_inner(self.token_id))
+                latest = await self.db.get_token(self.token_id)
+                self.assertTrue(latest.is_active)
+                self.assertIsNone(latest.ban_reason)
+                self.assertIn(str(browser_err), latest.last_st_refresh_result)
+
+    async def test_confirmed_auth_failure_without_browser_fallback_disables_with_ban_reason(
+        self,
+    ):
+        """非浏览器打码模式下，协议登录与 RPC 双双确认认证失效时应禁用并写入 ban_reason。"""
+        self.flow._is_proxy_connection_error.return_value = False
+        self.flow._is_retryable_network_error.return_value = False
+        self.flow.FRONTEND_ACCESS_TOKEN = "flow-frontend-cookie"
+        await self.db.update_token(self.token_id, at="flow-frontend-cookie")
+        self.flow.st_to_at.side_effect = RuntimeError(
+            "Flow 登录认证失败：Google Cookie 已失效、不完整，或来自不同账号 (rpc=nzlxg, code=401)"
+        )
+        self.login_mock.return_value = {
+            "success": False,
+            "error": "Flow Cookie 已失效或不完整，页面已跳转到 Google 登录",
+        }
+        with patch("src.services.token_manager.config") as config:
+            config.captcha_method = "yescaptcha"
+            self.assertFalse(await self.manager._refresh_at_inner(self.token_id))
+        latest = await self.db.get_token(self.token_id)
+        self.assertFalse(latest.is_active)
+        self.assertEqual(latest.ban_reason, TokenManager.AUTH_EXPIRED_BAN_REASON)
+        self.assertIsNotNone(latest.banned_at)
+        self.assertIn("已失效", latest.last_st_refresh_result)
+
+        # 429 自动解禁任务不得误解禁 auth_expired 账号
+        await self.db.update_token(
+            self.token_id,
+            banned_at=datetime.now(timezone.utc) - timedelta(hours=24),
+        )
+        await self.manager.auto_unban_429_tokens()
         self.assertFalse((await self.db.get_token(self.token_id)).is_active)
+
+        # 手动启用后应清空 ban_reason 与 banned_at
+        await self.manager.enable_token(self.token_id)
+        re_enabled = await self.db.get_token(self.token_id)
+        self.assertTrue(re_enabled.is_active)
+        self.assertIsNone(re_enabled.ban_reason)
+        self.assertIsNone(re_enabled.banned_at)
+
+    async def test_auth_failure_classifier_rejects_false_positives(self):
+        self.flow._is_proxy_connection_error.return_value = False
+        self.flow._is_retryable_network_error.return_value = False
+        for non_auth in (
+            "RuntimeError: 账号浏览器标签页不可用",
+            "RuntimeError: 账号浏览器 Cookie 绑定失败",
+            "RuntimeError: 浏览器标签页绑定的 Token 不一致",
+            "TimeoutError: Flow Cookie 刷新页面加载超时",
+            "TimeoutError: waited 4010ms for response",
+            "RuntimeError: Cookie 在刷新期间已更新，请使用最新登录态重试",
+            "RuntimeError: Flow frontend bootstrap failed: HTTP 503",
+            "ValueError: 该 Cookie 对应账号 a@b.com 已被 Token 2 使用，请先处理重复账号",
+            "RuntimeError: unexpected internal failure",
+        ):
+            with self.subTest(non_auth=non_auth):
+                self.assertFalse(self.manager._is_definitive_auth_failure(non_auth))
+
+        for auth_err in (
+            "RuntimeError: rpc=nzlxg, code=401",
+            "RuntimeError: Flow 登录认证失败：Google Cookie 已失效 (rpc=nzlxg, code=401)",
+            "RuntimeError: Flow 登录已失效，请重新同步 Google Cookies",
+            "RuntimeError: Flow Cookie 已失效或不完整，页面已跳转到 Google 登录",
+            "ValueError: Google Cookies 不完整：缺少 Flow 会话 Cookie (OSID)",
+            "AT 验证失败 (401 UNAUTHENTICATED): denied",
+        ):
+            with self.subTest(auth_err=auth_err):
+                self.assertTrue(self.manager._is_definitive_auth_failure(auth_err))
 
 
 class CookieRefreshScheduleTests(unittest.IsolatedAsyncioTestCase):

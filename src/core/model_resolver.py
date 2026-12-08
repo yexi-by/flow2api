@@ -119,7 +119,7 @@ MODEL_SUPPORTED_ASPECTS = {
 
 # 每个基础模型支持的 imageSize（分辨率）列表
 MODEL_SUPPORTED_SIZES = {
-    "nano-banana-3": ["2k", "4k"],
+    "nano-banana-3": ["2k", "4k", "8k"],
     "gemini-3.0-pro-image": ["2k", "4k"],
     "gemini-3.1-flash-image": ["2k", "4k"],
     "gemini-3.1-flash-lite-image": ["2k", "4k"],
@@ -133,10 +133,24 @@ IMAGE_SIZE_MAP = {
     "2K": "2k",
     "4k": "4k",
     "4K": "4k",
+    "8k": "8k",
+    "8K": "8k",
     "1080p": "1080p",
     "1080P": "1080p",
     "": "",
 }
+
+# 思考深度归一化映射（Nano Banana 3）
+THINKING_LEVEL_MAP = {
+    "minimal": "minimal",
+    "min": "minimal",
+    "none": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "med": "medium",
+    "high": "high",
+}
+THINKING_LEVEL_DEFAULT_TOKENS = frozenset({"", "default", "auto"})
 
 # 默认 aspectRatio
 DEFAULT_ASPECT = "landscape"
@@ -456,44 +470,181 @@ VIDEO_BASE_MODELS = {
 }
 
 
+def _normalize_str(value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text if text else None
+
+
+def _read_value(obj: Any, *keys: str) -> Any:
+    if obj is None:
+        return None
+
+    def _is_present(value: Any) -> bool:
+        if value is None:
+            return False
+        if isinstance(value, str) and not value.strip():
+            return False
+        return True
+
+    if isinstance(obj, dict):
+        for key in keys:
+            if key in obj:
+                value = obj.get(key)
+                if _is_present(value):
+                    return value
+        return None
+
+    for key in keys:
+        if hasattr(obj, key):
+            value = getattr(obj, key, None)
+            if _is_present(value):
+                return value
+
+    extra = getattr(obj, "__pydantic_extra__", None) or {}
+    for key in keys:
+        if key in extra:
+            value = extra.get(key)
+            if _is_present(value):
+                return value
+    return None
+
+
+def _collect_generation_configs(request: Any) -> list[Any]:
+    configs: list[Any] = []
+    if request is None:
+        return configs
+
+    top_gc = _read_value(request, "generationConfig", "generation_config")
+    if top_gc is not None:
+        configs.append(top_gc)
+
+    extra_body = _read_value(request, "extra_body", "extraBody")
+    if isinstance(extra_body, dict):
+        eb_gc = _read_value(extra_body, "generationConfig", "generation_config")
+        if eb_gc is not None and eb_gc is not top_gc:
+            configs.append(eb_gc)
+
+    return configs
+
+
+def normalize_thinking_level(value: Any) -> Optional[str]:
+    """将请求中的思考深度值归一到 minimal / low / medium / high。
+
+    空字符串、None、default、auto 返回 None（表示沿用模型默认值）。
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        debug_logger.log_warning(
+            f"[MODEL_RESOLVER] 忽略非字符串 thinking_level: {value!r}"
+        )
+        return None
+
+    token = value.strip().lower()
+    if token in THINKING_LEVEL_DEFAULT_TOKENS:
+        return None
+
+    mapped = THINKING_LEVEL_MAP.get(token)
+    if mapped:
+        return mapped
+
+    debug_logger.log_warning(
+        f"[MODEL_RESOLVER] 忽略不支持的 thinking_level={value!r}"
+    )
+    return None
+
+
+def extract_thinking_level(request: Any) -> Optional[str]:
+    """从 OpenAI 或 Gemini 请求中提取思考深度档位。
+
+    优先级：
+    1. 顶层 / extra_body 的 thinking_level / thinkingLevel
+    2. generationConfig.thinkingConfig.thinkingLevel (含 snake_case)
+    3. generationConfig 顶层的 thinkingLevel / thinking_level
+    4. OpenAI reasoning_effort / reasoningEffort / reasoning.effort
+    """
+    if request is None:
+        return None
+
+    extra_body = _read_value(request, "extra_body", "extraBody")
+    gen_configs = _collect_generation_configs(request)
+
+    def _first_valid(candidates) -> Optional[str]:
+        for raw in candidates:
+            normalized = normalize_thinking_level(raw)
+            if normalized:
+                return normalized
+        return None
+
+    # 1) 顶层与 extra_body 的显式 thinking_level / thinkingLevel
+    direct_candidates = [
+        _read_value(request, "thinking_level", "thinkingLevel"),
+    ]
+    if isinstance(extra_body, dict):
+        direct_candidates.append(
+            _read_value(extra_body, "thinking_level", "thinkingLevel")
+        )
+    resolved = _first_valid(direct_candidates)
+    if resolved:
+        return resolved
+
+    # 2) generationConfig.thinkingConfig.thinkingLevel
+    thinking_cfg_candidates = []
+    for gc in gen_configs:
+        thinking_cfg = _read_value(gc, "thinkingConfig", "thinking_config")
+        if thinking_cfg is not None:
+            thinking_cfg_candidates.append(
+                _read_value(thinking_cfg, "thinkingLevel", "thinking_level")
+            )
+    resolved = _first_valid(thinking_cfg_candidates)
+    if resolved:
+        return resolved
+
+    # 3) generationConfig 顶层兜底
+    gc_top_candidates = [
+        _read_value(gc, "thinkingLevel", "thinking_level") for gc in gen_configs
+    ]
+    resolved = _first_valid(gc_top_candidates)
+    if resolved:
+        return resolved
+
+    # 4) OpenAI reasoning_effort / reasoning.effort
+    reasoning_candidates = [
+        _read_value(request, "reasoning_effort", "reasoningEffort"),
+    ]
+    top_reasoning = _read_value(request, "reasoning")
+    if top_reasoning is not None:
+        reasoning_candidates.append(_read_value(top_reasoning, "effort"))
+
+    if isinstance(extra_body, dict):
+        reasoning_candidates.append(
+            _read_value(extra_body, "reasoning_effort", "reasoningEffort")
+        )
+        eb_reasoning = _read_value(extra_body, "reasoning")
+        if eb_reasoning is not None:
+            reasoning_candidates.append(_read_value(eb_reasoning, "effort"))
+
+    for gc in gen_configs:
+        reasoning_candidates.append(
+            _read_value(gc, "reasoning_effort", "reasoningEffort")
+        )
+
+    return _first_valid(reasoning_candidates)
+
+
 def _extract_generation_params(request) -> Tuple[Optional[str], Optional[str]]:
     """从请求中提取 aspectRatio 和 imageSize 参数。
 
     优先级：
     1. request.generationConfig.imageConfig (顶层 Gemini 参数)
     2. extra fields 中的 generationConfig (extra_body 透传)
-    3. OpenAI 风格字段（size/quality）兼容：可在 generationConfig/imageConfig 或顶层 extra 中出现
+    3. OpenAI 风格字段（size/quality）或顶层 aspectRatio/imageSize 兼容
 
     Returns:
         (aspect_ratio, image_size) 归一化后的值
     """
-
-    def _normalize_str(value: Any) -> Optional[str]:
-        if not isinstance(value, str):
-            return None
-        text = value.strip()
-        return text if text else None
-
-    def _read_value(obj: Any, *keys: str) -> Any:
-        if obj is None:
-            return None
-        if isinstance(obj, dict):
-            for key in keys:
-                if key in obj:
-                    return obj.get(key)
-            return None
-
-        for key in keys:
-            if hasattr(obj, key):
-                value = getattr(obj, key, None)
-                if value is not None:
-                    return value
-
-        extra = getattr(obj, "__pydantic_extra__", None) or {}
-        for key in keys:
-            if key in extra:
-                return extra.get(key)
-        return None
 
     def _normalize_aspect_ratio(value: Any) -> Optional[str]:
         raw = _normalize_str(value)
@@ -543,16 +694,20 @@ def _extract_generation_params(request) -> Tuple[Optional[str], Optional[str]]:
             return None
 
         match = OPENAI_IMAGE_SIZE_RE.match(raw)
-        if not match:
-            return None
+        if match:
+            try:
+                width = int(match.group("w"))
+                height = int(match.group("h"))
+            except Exception:
+                return None
+            return _aspect_from_dimensions(width, height)
 
-        try:
-            width = int(match.group("w"))
-            height = int(match.group("h"))
-        except Exception:
-            return None
-
-        return _aspect_from_dimensions(width, height)
+        token = raw.replace("：", ":").replace("/", ":").replace(" ", "").strip()
+        return (
+            ASPECT_RATIO_MAP.get(token)
+            or ASPECT_RATIO_MAP.get(token.lower())
+            or ASPECT_RATIO_MAP.get(token.upper())
+        )
 
     def _image_size_from_openai_quality(value: Any) -> Optional[str]:
         raw = _normalize_str(value)
@@ -594,9 +749,8 @@ def _extract_generation_params(request) -> Tuple[Optional[str], Optional[str]]:
     aspect_ratio: Optional[str] = None
     image_size: Optional[str] = None
 
-    # 1) 优先从 request.generationConfig 解析
-    gen_config = getattr(request, "generationConfig", None)
-    if gen_config is not None:
+    # 1) 优先从 generationConfig（顶层或 extra_body）解析
+    for gen_config in _collect_generation_configs(request):
         image_config = _read_value(gen_config, "imageConfig", "image_config")
         if image_config is not None:
             aspect_ratio, image_size = _apply_image_config(
@@ -620,64 +774,23 @@ def _extract_generation_params(request) -> Tuple[Optional[str], Optional[str]]:
                 _read_value(gen_config, "quality")
             )
 
-    # 2) 顶层没有时，再尝试从 extra fields (Pydantic extra="allow") 中透传的 generationConfig
-    if (aspect_ratio is None or image_size is None) and hasattr(
-        request, "__pydantic_extra__"
-    ):
-        extra = request.__pydantic_extra__ or {}
-        gen_config_raw = extra.get("generationConfig")
-        if not isinstance(gen_config_raw, dict):
-            extra_body = extra.get("extra_body") or extra.get("extraBody")
-            if isinstance(extra_body, dict):
-                gen_config_raw = extra_body.get("generationConfig")
-
-        if isinstance(gen_config_raw, dict):
-            image_config_raw = (
-                gen_config_raw.get("imageConfig")
-                or gen_config_raw.get("image_config")
-                or {}
-            )
-            if image_config_raw:
-                aspect_ratio, image_size = _apply_image_config(
-                    image_config_raw, aspect_ratio, image_size
-                )
-
-            if aspect_ratio is None:
-                aspect_ratio = _normalize_aspect_ratio(
-                    gen_config_raw.get("aspectRatio")
-                    or gen_config_raw.get("aspect_ratio")
-                )
-            if image_size is None:
-                image_size = _normalize_image_size(
-                    gen_config_raw.get("imageSize") or gen_config_raw.get("image_size")
-                )
-
-            if aspect_ratio is None:
-                aspect_ratio = _aspect_from_openai_size(gen_config_raw.get("size"))
-            if image_size is None:
-                image_size = _image_size_from_openai_quality(
-                    gen_config_raw.get("quality")
-                )
-
-    # 3) OpenAI 风格 size/quality（顶层 extra）兼容
-    if (aspect_ratio is None or image_size is None) and hasattr(
-        request, "__pydantic_extra__"
-    ):
-        extra = request.__pydantic_extra__ or {}
-        if aspect_ratio is None:
-            aspect_ratio = _aspect_from_openai_size(extra.get("size"))
-        if image_size is None:
-            image_size = _image_size_from_openai_quality(extra.get("quality"))
-
-        # 一些上游可能直接传 aspect_ratio/image_size
+    # 2) OpenAI 风格 size/quality 及顶层 / extra_body aspectRatio/imageSize 兼容
+    extra_body = _read_value(request, "extra_body", "extraBody")
+    for source in (request, extra_body if isinstance(extra_body, dict) else None):
+        if source is None:
+            continue
         if aspect_ratio is None:
             aspect_ratio = _normalize_aspect_ratio(
-                extra.get("aspect_ratio") or extra.get("aspectRatio")
+                _read_value(source, "aspect_ratio", "aspectRatio")
             )
         if image_size is None:
             image_size = _normalize_image_size(
-                extra.get("image_size") or extra.get("imageSize")
+                _read_value(source, "image_size", "imageSize")
             )
+        if aspect_ratio is None:
+            aspect_ratio = _aspect_from_openai_size(_read_value(source, "size"))
+        if image_size is None:
+            image_size = _image_size_from_openai_quality(_read_value(source, "quality"))
 
     return aspect_ratio, image_size
 

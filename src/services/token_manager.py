@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, List
@@ -17,6 +18,12 @@ from .proxy_manager import ProxyManager
 class TokenManager:
     """Token lifecycle manager with AT auto-refresh"""
 
+    AUTH_EXPIRED_BAN_REASON = "auth_expired"
+    _HTTP_401_PATTERN = re.compile(
+        r"(?:code\s*=\s*401\b|\bhttp\s*401\b|\(401\b|\bstatus\s*[:=]?\s*401\b|\b401\s+unauthenticated\b)",
+        re.IGNORECASE,
+    )
+
     def __init__(self, db: Database, flow_client: FlowClient):
         self.db = db
         self.flow_client = flow_client
@@ -27,6 +34,7 @@ class TokenManager:
         self._refresh_futures: dict[int, asyncio.Task] = {}
         self._at_validation_cache: dict[int, float] = {}
         self._last_at_refresh_error: dict[int, str] = {}
+        self._last_st_refresh_errors: dict[int, List[str]] = {}
         self._protocol_refresher_task: Optional[asyncio.Task] = None
 
     async def _get_token_lock(
@@ -142,25 +150,27 @@ class TokenManager:
             return False
         return True
 
-    def _is_transient_network_failure(self, reason: Optional[str]) -> bool:
-        """判断刷新失败原因是否为网络/代理类瞬时错误。"""
+    def _is_transient_or_runtime_failure(self, reason: Optional[str]) -> bool:
+        """判断刷新失败原因是否为网络抖动、超时、浏览器未就绪等非认证类错误。"""
         text = str(reason or "").strip()
         if not text:
             return False
         lowered = text.lower()
         try:
-            if self.flow_client._is_proxy_connection_error(Exception(text)):
+            if self.flow_client._is_proxy_connection_error(Exception(text)) is True:
                 return True
         except Exception:
             pass
         try:
-            if self.flow_client._is_retryable_network_error(lowered):
+            if self.flow_client._is_retryable_network_error(lowered) is True:
                 return True
         except Exception:
             pass
-        transient_keywords = (
+        transient_or_runtime_keywords = (
+            # 网络/代理/超时/上游临时不可用
             "timed out",
             "timeout",
+            "超时",
             "connection",
             "curl: (",
             "proxy",
@@ -171,14 +181,88 @@ class TokenManager:
             "getaddrinfo",
             "name or service not known",
             "temporarily unavailable",
+            "frontend unavailable",
+            "broken pipe",
+            "connection reset",
+            "http 500",
+            "http 502",
+            "http 503",
+            "http 504",
+            "code=500",
+            "code=502",
+            "code=503",
+            "code=504",
             "502",
             "503",
             "504",
+            "429",
+            # 内置浏览器未就绪 / 标签页不可用 / 并发竞态
+            "账号浏览器标签页不可用",
+            "浏览器标签页不可用",
+            "标签页不可用",
+            "浏览器未就绪",
+            "浏览器未启动",
+            "浏览器不可用",
+            "账号浏览器 cookie 绑定失败",
+            "cookie 绑定失败",
+            "浏览器标签页绑定的 token 不一致",
+            "cookie 在刷新期间已更新",
+            "browser has been closed",
+            "context or browser has been closed",
+            "target closed",
+            "browser not initialized",
+            "未加载当前前端",
+            "bootstrap metadata is unavailable",
+            "bootstrap exceeded redirect limit",
+            "cancellederror",
         )
-        return any(keyword in lowered for keyword in transient_keywords)
+        return any(keyword in lowered for keyword in transient_or_runtime_keywords)
+
+    def _is_transient_network_failure(self, reason: Optional[str]) -> bool:
+        """向后兼容别名：判断刷新失败是否为瞬时网络或运行态错误。"""
+        return self._is_transient_or_runtime_failure(reason)
+
+    def _is_definitive_auth_failure(self, reason: Optional[str]) -> bool:
+        """判断失败原因是否为明确的认证失效（401 / Cookie 吊销 / 登录态失效）。
+
+        遇到浏览器未就绪、标签页不可用、临时超时、网络抖动或未知运行异常时一律返回 False。
+        """
+        text = str(reason or "").strip()
+        if not text:
+            return False
+        if self._is_transient_or_runtime_failure(text):
+            return False
+        lowered = text.lower()
+        if self._HTTP_401_PATTERN.search(text) or "unauthenticated" in lowered:
+            return True
+        auth_markers = (
+            "flow 登录认证失败",
+            "flow 登录已失效",
+            "flow cookie 已失效",
+            "google cookie 已失效",
+            "google cookies 不完整",
+            "cookie 已失效",
+            "cookie 已被吊销",
+            "cookie 被吊销",
+            "已吊销",
+            "revoked",
+            "登录态已失效",
+            "登录态失效",
+            "登录态被重定向",
+            "页面已跳转到 google 登录",
+            "未返回已登录账号",
+            "invalid_grant",
+            "invalid credentials",
+            "session expired",
+            "token expired",
+            "st 可能已过期",
+            "st 已过期",
+            "requires google session cookies",
+        )
+        return any(marker in lowered for marker in auth_markers)
 
     def _all_refresh_failures_transient(self, reasons: List[str]) -> bool:
-        """仅当所有有效失败原因均为网络类瞬时错误时返回 True。"""
+        """仅当所有有效失败原因均为瞬时/运行态错误时返回 True。"""
         meaningful: List[str] = []
         for reason in reasons:
             text = str(reason or "").strip()
@@ -187,7 +271,23 @@ class TokenManager:
             meaningful.append(text)
         if not meaningful:
             return False
-        return all(self._is_transient_network_failure(text) for text in meaningful)
+        return all(self._is_transient_or_runtime_failure(text) for text in meaningful)
+
+    def _should_disable_after_refresh_failure(self, reasons: List[str]) -> bool:
+        """仅当本轮所有有效失败原因均为明确的认证失效时才允许自动禁用 Token。
+
+        若存在任意浏览器未就绪、标签页不可用、临时超时、网络抖动或非认证异常，
+        绝不禁用 Token，避免将健康账号误判离线。
+        """
+        meaningful: List[str] = []
+        for reason in reasons:
+            text = str(reason or "").strip()
+            if not text or text.lower() == "success":
+                continue
+            meaningful.append(text)
+        if not meaningful:
+            return False
+        return all(self._is_definitive_auth_failure(text) for text in meaningful)
 
     async def _flow_call_for_token(self, token: Token, call):
         previous_fingerprint = self.flow_client.get_request_fingerprint()
@@ -366,9 +466,17 @@ class TokenManager:
         # Reset error count when enabling (only reset total error_count, keep today_error_count)
         await self.db.reset_error_count(token_id)
 
-    async def disable_token(self, token_id: int):
-        """Disable a token"""
-        await self.db.update_token(token_id, is_active=False)
+    async def disable_token(
+        self,
+        token_id: int,
+        ban_reason: Optional[str] = None,
+    ):
+        """Disable a token, optionally recording a structured ban reason."""
+        updates: Dict[str, Any] = {"is_active": False}
+        if ban_reason:
+            updates["ban_reason"] = ban_reason
+            updates["banned_at"] = datetime.now(timezone.utc)
+        await self.db.update_token(token_id, **updates)
 
     # ========== Token添加 (支持Project创建) ==========
 
@@ -797,11 +905,14 @@ class TokenManager:
             if not token:
                 return False
 
+            self._last_at_refresh_error.pop(token_id, None)
+            self._last_st_refresh_errors[token_id] = []
             cookie_driven = self._is_cookie_driven(token)
             if cookie_driven:
                 # 刷新周期到期时先续期 Cookie，而不是只重新校验静态 AT。
                 new_st = await self._try_refresh_st(token_id, token)
                 if new_st:
+                    self._last_st_refresh_errors.pop(token_id, None)
                     return True
 
             result = await self._do_refresh_at(token_id, token.st, token)
@@ -809,6 +920,7 @@ class TokenManager:
                 if cookie_driven:
                     # 静态 AT 校验通过说明 Cookie 仍有效，避免重复校验。
                     await self.mark_cookie_validated(token_id)
+                self._last_st_refresh_errors.pop(token_id, None)
                 return True
 
             debug_logger.log_info(
@@ -817,35 +929,60 @@ class TokenManager:
             if not cookie_driven:
                 new_st = await self._try_refresh_st(token_id, token)
                 if new_st:
+                    self._last_st_refresh_errors.pop(token_id, None)
                     return True
 
             latest_token = await self.db.get_token(token_id)
             if latest_token and latest_token.google_cookies != token.google_cookies:
+                self._last_st_refresh_errors.pop(token_id, None)
                 return await self._do_refresh_at(token_id, latest_token.st, latest_token)
 
-            failure_reasons: List[str] = [self._last_at_refresh_error.get(token_id, "")]
-            try:
-                latest_snapshot = await self.db.get_token(token_id)
-                if latest_snapshot is not None:
-                    failure_reasons.append(
-                        str(latest_snapshot.last_st_refresh_result or "")
-                    )
-            except Exception:
-                pass
-            finally:
-                self._last_at_refresh_error.pop(token_id, None)
+            at_error = self._last_at_refresh_error.pop(token_id, "")
+            st_errors = self._last_st_refresh_errors.pop(token_id, [])
+            failure_reasons: List[str] = []
+            if at_error:
+                failure_reasons.append(at_error)
+            failure_reasons.extend(err for err in st_errors if err)
 
-            if self._all_refresh_failures_transient(failure_reasons):
+            latest_snapshot = latest_token
+            if latest_snapshot is None:
+                try:
+                    latest_snapshot = await self.db.get_token(token_id)
+                except Exception:
+                    latest_snapshot = None
+            if (
+                latest_snapshot is not None
+                and latest_snapshot.google_cookies != token.google_cookies
+            ):
+                return False
+            if not st_errors and latest_snapshot is not None:
+                snapshot_result = str(latest_snapshot.last_st_refresh_result or "").strip()
+                if snapshot_result and snapshot_result.lower() != "success":
+                    failure_reasons.append(snapshot_result)
+
+            if not self._should_disable_after_refresh_failure(failure_reasons):
+                if not st_errors and at_error and latest_snapshot is not None:
+                    try:
+                        await self._record_cookie_refresh_failure(token, at_error)
+                    except Exception:
+                        pass
                 debug_logger.log_warning(
-                    f"[AT_REFRESH] Token {token_id}: refresh failed due to transient "
-                    f"network errors, keep token active - {failure_reasons}"
+                    f"[AT_REFRESH] Token {token_id}: refresh failed without definitive "
+                    f"auth invalidation, keep token active - {failure_reasons}"
                 )
                 return False
 
+            if not st_errors and at_error and latest_snapshot is not None:
+                try:
+                    await self._record_cookie_refresh_failure(token, at_error)
+                except Exception:
+                    pass
             debug_logger.log_error(
-                f"[AT_REFRESH] Token {token_id}: all refresh attempts failed, disabling token"
+                f"[AT_REFRESH] Token {token_id}: confirmed authentication failure "
+                f"across refresh retries, disabling token (ban_reason={self.AUTH_EXPIRED_BAN_REASON}) - "
+                f"{failure_reasons}"
             )
-            await self.disable_token(token_id)
+            await self.disable_token(token_id, ban_reason=self.AUTH_EXPIRED_BAN_REASON)
             self._clear_at_validation_cache(token_id)
             return False
 
@@ -926,9 +1063,9 @@ class TokenManager:
                     else self.flow_client.get_credits(new_at)
                 )
             except Exception as verify_err:
-                # AT 验证失败（可能返回 401），说明 ST 已过期
+                # AT 验证失败（仅明确的 401/认证失效视为凭证过期）
                 error_msg = str(verify_err)
-                if "401" in error_msg or "UNAUTHENTICATED" in error_msg:
+                if self._is_definitive_auth_failure(error_msg):
                     debug_logger.log_warning(
                         f"[AT_REFRESH] Token {token_id}: AT 验证失败 (401)，ST 可能已过期"
                     )
@@ -1130,6 +1267,9 @@ class TokenManager:
         return new_st
 
     async def _record_cookie_refresh_failure(self, token: Token, error: str) -> None:
+        errors_map = getattr(self, "_last_st_refresh_errors", None)
+        if isinstance(errors_map, dict) and token.id in errors_map:
+            errors_map[token.id].append(error)
         await self.db.update_token_if_cookie_matches(
             token.id, token.google_cookies,
             last_st_refresh_at=datetime.now(timezone.utc),
