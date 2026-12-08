@@ -1,7 +1,10 @@
 """reCAPTCHA loading coverage with intercepted browser requests."""
 
 import asyncio
+import json
 import os
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -11,6 +14,9 @@ from urllib.parse import parse_qs, urlparse
 
 with patch.dict(os.environ, {"DOCKER_CONTAINER": "1", "ALLOW_DOCKER_HEADED_CAPTCHA": "false"}):
     from src.services.browser_captcha import TokenBrowser
+    from src.services.browser_captcha_personal import (
+        BrowserCaptchaService as PersonalBrowserCaptchaService,
+    )
 
 
 class RecaptchaReadinessTests(unittest.IsolatedAsyncioTestCase):
@@ -114,6 +120,164 @@ class RecaptchaReadinessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all("grecaptcha" not in call.args[0] for call in page.evaluate.call_args_list))
                 browser._capture_page_fingerprint.assert_not_awaited()
                 page.close.assert_awaited_once()
+
+    def test_personal_bootstrap_candidate_urls_include_trustedtypes(self):
+        service = object.__new__(PersonalBrowserCaptchaService)
+        self.assertEqual(
+            service._get_recaptcha_bootstrap_candidate_urls(
+                "recaptcha/enterprise.js", website_key="site-key"
+            ),
+            [
+                "https://www.recaptcha.net/recaptcha/enterprise.js?render=site-key&trustedtypes=true",
+                "https://www.google.com/recaptcha/enterprise.js?render=site-key&trustedtypes=true",
+            ],
+        )
+        self.assertEqual(
+            service._get_recaptcha_bootstrap_candidate_urls("recaptcha/api.js"),
+            [
+                "https://www.recaptcha.net/recaptcha/api.js?trustedtypes=true",
+                "https://www.google.com/recaptcha/api.js?trustedtypes=true",
+            ],
+        )
+
+    async def test_personal_bootstrap_script_executes_under_strict_trusted_types_and_nonce(
+        self,
+    ):
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node runtime is not available")
+        service = object.__new__(PersonalBrowserCaptchaService)
+        captured_js = []
+
+        async def capture_evaluate(tab, expression, **_kwargs):
+            captured_js.append(expression)
+            return None
+
+        service._tab_evaluate = capture_evaluate
+        mode = await service._inject_recaptcha_bootstrap_script(
+            SimpleNamespace(),
+            script_path="recaptcha/enterprise.js",
+            website_key="site-key",
+            label="test_v8_csp",
+        )
+        self.assertEqual(mode, "remote")
+        self.assertEqual(len(captured_js), 1)
+
+        harness = r"""
+const injectedSource = process.argv[1];
+const mode = process.argv[2];
+
+class TrustedScriptURL {
+    constructor(url) { this._url = url; }
+    toString() { return this._url; }
+}
+
+function runScenario(scenarioMode) {
+    const appended = [];
+    const removed = [];
+    const policies = [];
+    const existingScript = { nonce: 'flow-csp-nonce-123', src: 'https://flow.google.com/app.js' };
+    const document = {
+        scripts: [existingScript],
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement(tag) {
+            if (tag !== 'script') throw new Error('unexpected tag ' + tag);
+            let rawSrc = '';
+            const node = {
+                tagName: 'SCRIPT',
+                nonce: '',
+                async: false,
+                onload: null,
+                onerror: null,
+                get src() { return rawSrc; },
+                set src(val) {
+                    if (!(val instanceof TrustedScriptURL)) {
+                        throw new TypeError("Failed to set the 'src' property on 'HTMLScriptElement': This document requires 'TrustedScriptURL' assignment.");
+                    }
+                    rawSrc = val.toString();
+                },
+                remove() { removed.push(rawSrc || '(unset)'); },
+            };
+            return node;
+        },
+        head: {
+            appendChild(node) {
+                appended.push({ src: node.src, nonce: node.nonce, async: node.async });
+                if (scenarioMode === 'fallback' && appended.length === 1) {
+                    node.onerror && node.onerror();
+                } else {
+                    node.onload && node.onload();
+                }
+            },
+        },
+    };
+    const window = {
+        trustedTypes: {
+            createPolicy(name, rules) {
+                if (scenarioMode === 'deny_policy') {
+                    throw new TypeError('policy denied by CSP');
+                }
+                policies.push(name);
+                return {
+                    createScriptURL(value) {
+                        return new TrustedScriptURL(rules.createScriptURL(value));
+                    },
+                };
+            },
+        },
+    };
+    const fn = new Function('window', 'document', 'setTimeout', 'clearTimeout', injectedSource);
+    fn(window, document, () => 1, () => {});
+    return {
+        state: window.__flow2apiRecaptchaBootstrapState,
+        appended,
+        removed,
+        policies,
+    };
+}
+
+process.stdout.write(JSON.stringify(runScenario(mode)));
+"""
+        # 场景 1：严格 Trusted Types 下首节点直接通过策略与 nonce 加载成功
+        res_ok = json.loads(
+            subprocess.check_output(
+                [node_bin, "-e", harness, captured_js[0], "ok"], text=True
+            )
+        )
+        self.assertEqual(res_ok["state"]["status"], "loaded")
+        self.assertEqual(res_ok["policies"], ["flow2api-recaptcha"])
+        self.assertEqual(len(res_ok["appended"]), 1)
+        self.assertEqual(res_ok["appended"][0]["nonce"], "flow-csp-nonce-123")
+        self.assertIn("trustedtypes=true", res_ok["appended"][0]["src"])
+
+        # 场景 2：主域名 recaptcha.net 失败后平滑回退 google.com，复用同一策略且保留 nonce
+        res_fb = json.loads(
+            subprocess.check_output(
+                [node_bin, "-e", harness, captured_js[0], "fallback"], text=True
+            )
+        )
+        self.assertEqual(res_fb["state"]["status"], "loaded")
+        self.assertEqual(res_fb["policies"], ["flow2api-recaptcha"])
+        self.assertEqual(
+            [urlparse(item["src"]).hostname for item in res_fb["appended"]],
+            ["www.recaptcha.net", "www.google.com"],
+        )
+        self.assertTrue(
+            all(item["nonce"] == "flow-csp-nonce-123" for item in res_fb["appended"])
+        )
+
+        # 场景 3：Trusted Types 策略拒绝抛出同步 TypeError 时，不卡死在 loading 而是进入 error
+        res_err = json.loads(
+            subprocess.check_output(
+                [node_bin, "-e", harness, captured_js[0], "deny_policy"], text=True
+            )
+        )
+        self.assertEqual(res_err["state"]["status"], "error")
+        self.assertIn("policy denied by CSP", res_err["state"]["error"])
+        self.assertEqual(res_err["state"]["attempts"], 2)
+        self.assertEqual(res_err["appended"], [])
+        self.assertEqual(len(res_err["removed"]), 2)
 
 
 class RecaptchaCspBrowserTests(unittest.IsolatedAsyncioTestCase):
@@ -249,6 +413,88 @@ class RecaptchaCspBrowserTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await page.locator("script[src]").count(), 0)
         finally:
             release.set()
+
+    def _make_personal_service(self, page):
+        service = object.__new__(PersonalBrowserCaptchaService)
+
+        async def tab_evaluate(tab, expression, **_kwargs):
+            return await page.evaluate(f"() => ({expression.strip()})")
+
+        service._tab_evaluate = tab_evaluate
+        return service
+
+    async def test_personal_bootstrap_loads_nested_dependency_under_strict_csp(self):
+        page, requests = await self.make_page(nested_script=True)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(error))
+        service = self._make_personal_service(page)
+
+        mode = await service._inject_recaptcha_bootstrap_script(
+            page,
+            script_path="recaptcha/enterprise.js",
+            website_key="site-key",
+            label="test_personal_csp",
+        )
+        self.assertEqual(mode, "remote")
+        self.assertTrue(await self.solver._poll_enterprise_ready(page, 2000))
+        state = await page.evaluate("() => window.__flow2apiRecaptchaBootstrapState")
+        self.assertEqual(state["status"], "loaded")
+        self.assertEqual(
+            requests,
+            [
+                "https://www.recaptcha.net/recaptcha/enterprise.js?render=site-key&trustedtypes=true",
+                "https://www.gstatic.com/recaptcha/runtime.js",
+            ],
+        )
+        self.assertEqual(
+            await page.locator('script[src*="recaptcha/enterprise.js"]').evaluate(
+                "node => node.nonce"
+            ),
+            "captcha-test",
+        )
+        self.assertFalse(errors)
+
+    async def test_personal_bootstrap_falls_back_to_google_host_under_strict_csp(self):
+        page, requests = await self.make_page(
+            failed_hosts=("www.recaptcha.net",), nested_script=True
+        )
+        errors = []
+        page.on("pageerror", lambda error: errors.append(error))
+        service = self._make_personal_service(page)
+
+        await service._inject_recaptcha_bootstrap_script(
+            page,
+            script_path="recaptcha/enterprise.js",
+            website_key="site-key",
+            label="test_personal_csp_fallback",
+        )
+        self.assertTrue(await self.solver._poll_enterprise_ready(page, 2000))
+        self.assertEqual(
+            [urlparse(url).hostname for url in requests],
+            ["www.recaptcha.net", "www.google.com", "www.gstatic.com"],
+        )
+        self.assertFalse(errors)
+
+    async def test_personal_bootstrap_catches_sync_trusted_types_error_without_hanging(
+        self,
+    ):
+        page, _ = await self.make_page()
+        await page.evaluate(
+            "() => { window.trustedTypes.createPolicy = () => { throw new TypeError('policy denied'); }; }"
+        )
+        service = self._make_personal_service(page)
+
+        await service._inject_recaptcha_bootstrap_script(
+            page,
+            script_path="recaptcha/enterprise.js",
+            website_key="site-key",
+            label="test_personal_sync_error",
+        )
+        state = await page.evaluate("() => window.__flow2apiRecaptchaBootstrapState")
+        self.assertEqual(state["status"], "error")
+        self.assertIn("policy denied", state["error"])
+        self.assertEqual(state["attempts"], 2)
+        self.assertEqual(await page.locator('script[src*="recaptcha"]').count(), 0)
 
 
 if __name__ == "__main__":

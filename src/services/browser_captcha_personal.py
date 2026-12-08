@@ -9367,8 +9367,14 @@ class BrowserCaptchaService:
         """Build the candidate bootstrap URLs for the requested reCAPTCHA script."""
         normalized_path = script_path.lstrip("/")
         # 默认优先 recaptcha.net；google.com 仅作为回退。
+        # flow.google.com 启用了 require-trusted-types-for 'script'，必须携带
+        # trustedtypes=true 让 enterprise.js / api.js 以 Trusted Types 模式加载子脚本。
         hosts = ["https://www.recaptcha.net", "https://www.google.com"]
-        suffix = f"?render={website_key}" if website_key else ""
+        suffix = (
+            f"?render={website_key}&trustedtypes=true"
+            if website_key
+            else "?trustedtypes=true"
+        )
         return [f"{host}/{normalized_path}{suffix}" for host in hosts]
 
     async def _resolve_personal_proxy_download_url(self) -> Optional[str]:
@@ -9972,6 +9978,37 @@ class BrowserCaptchaService:
                     state.finishedAt = now();
                     return;
                 }}
+                // 先在清理旧节点前读取页面 CSP nonce；浏览器会隐藏 nonce 属性，DOM .nonce 属性保留原值。
+                const findPageNonce = () => {{
+                    const source = Array.from(document.scripts).find((node) => node.nonce);
+                    return source ? source.nonce : '';
+                }};
+                const pageNonce = findPageNonce();
+                const setScriptSrc = (script, url) => {{
+                    try {{
+                        script.src = url;
+                    }} catch (srcError) {{
+                        const policyKey = '__flow2apiRecaptchaScriptURLPolicy';
+                        if (
+                            !window[policyKey] &&
+                            window.trustedTypes &&
+                            typeof window.trustedTypes.createPolicy === 'function'
+                        ) {{
+                            window[policyKey] = window.trustedTypes.createPolicy(
+                                'flow2api-recaptcha',
+                                {{ createScriptURL: (value) => value }}
+                            );
+                        }}
+                        if (
+                            window[policyKey] &&
+                            typeof window[policyKey].createScriptURL === 'function'
+                        ) {{
+                            script.src = window[policyKey].createScriptURL(url);
+                            return;
+                        }}
+                        throw srcError;
+                    }}
+                }};
                 if (forceRemote) {{
                     document
                         .querySelectorAll('script[src*="recaptcha"]')
@@ -10015,7 +10052,10 @@ class BrowserCaptchaService:
                     state.finishedAt = 0;
                     state.attempts = Number(state.attempts || 0) + 1;
                     const script = document.createElement('script');
-                    script.src = urls[index];
+                    const nonce = pageNonce || findPageNonce();
+                    if (nonce) {{
+                        script.nonce = nonce;
+                    }}
                     script.async = true;
                     let settled = false;
                     const finish = (status, error) => {{
@@ -10040,7 +10080,19 @@ class BrowserCaptchaService:
                         finish('error', `script load error: ${{urls[index]}}`);
                         loadScript(index + 1);
                     }};
-                    parent.appendChild(script);
+                    try {{
+                        setScriptSrc(script, urls[index]);
+                        parent.appendChild(script);
+                    }} catch (injectError) {{
+                        clearTimeout(timer);
+                        script.remove();
+                        const message =
+                            injectError && injectError.message
+                                ? injectError.message
+                                : String(injectError);
+                        finish('error', `script inject error: ${{message}}`);
+                        loadScript(index + 1);
+                    }}
                 }};
                 loadScript(0);
             }})()
